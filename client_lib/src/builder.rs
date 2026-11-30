@@ -1,6 +1,7 @@
 //! Create bindings through a builder.
 
 use std::{
+    cmp::Ordering,
     collections::{HashMap, HashSet},
     error::Error,
     fmt::{Debug, Display},
@@ -47,10 +48,33 @@ impl Display for BindingsBuildError {
                 )
             }
             BindingsBuildError::ModifierCollision(hash_map) => {
-                // bound keys allow for ambiguous matching of bindings .. to resolve all current and future
-                // ambiguities, 
-                todo!()
-            },
+                let mut suggested = HashSet::new();
+                writeln!(
+                    f,
+                    "failed to apply bindings, bound keys allow for ambiguous matching of bindings."
+                )?;
+                let mut entires: Vec<_> = hash_map.iter().collect();
+                entires.sort_by_key(|((k, m), _)| (k, m.modifier_count()));
+                for (&binding, set) in entires {
+                    let (keycode, modifiers) = binding;
+                    suggested.insert(binding);
+                    writeln!(
+                        f,
+                        "- add an AtLeast binding for '{keycode:?}' + '{modifiers:?}' to disambiguate:"
+                    )?;
+                    for &modifiers in set {
+                        write!(f, "    {keycode:?} + {modifiers:?}")?;
+                        if suggested.contains(&(keycode, modifiers)) {
+                            writeln!(f, " -- (as suggested above)")?;
+                        } else if hash_map.contains_key(&(keycode, modifiers)) {
+                            writeln!(f, " -- (as suggested below)")?;
+                        } else {
+                            writeln!(f, "")?;
+                        }
+                    }
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -338,18 +362,34 @@ mod tests {
         let fr = b.build();
         assert!(matches!(
             fr,
-            Err(BindingsBuildError::DuplicateBinding { .. })
+            Err(BindingsBuildError::DuplicateBinding { key, modifiers })
+            if (key == KeyCode::KEY_B) && (modifiers == ModifierMatch::Exact(Modifiers::RIGHT_SHIFT))
         ));
     }
     #[test]
     fn simple_colliding_bindings() {
         let mut b = BindingsBuilder::new();
-        b.bind(KeyCode::KEY_A, ModifierMatch::AtLeast(Modifiers::RIGHT_SHIFT));
-        b.bind(KeyCode::KEY_A, ModifierMatch::AtLeast(Modifiers::LEFT_SHIFT));
+        b.bind(KeyCode::KEY_B, ModifierMatch::AtLeast(Modifiers::LEFT_ALT));
+        b.bind(
+            KeyCode::KEY_B,
+            ModifierMatch::AtLeast(Modifiers::LEFT_SHIFT),
+        );
+
+        b.bind(KeyCode::KEY_A, ModifierMatch::AtLeast(Modifiers::LEFT_ALT));
+        b.bind(
+            KeyCode::KEY_A,
+            ModifierMatch::AtLeast(Modifiers::LEFT_SHIFT),
+        );
+        b.bind(KeyCode::KEY_A, ModifierMatch::AtLeast(Modifiers::LEFT_CTRL));
+
+        b.bind(KeyCode::KEY_A, ModifierMatch::Exact(Modifiers::LEFT_SHIFT | Modifiers::LEFT_ALT));
+        // TODO: Continue example such that shift+alt is only needed because shift+ctrl+alt is not bound.
+        // This should then NOT add the binding in the suggestion because shft+ctrl+alt will be
+        // added later.
         let fr = b.build();
         // println!("{}", fr.as_ref().unwrap_err());
-        dbg!(fr);
-        todo!();// NEXTNEXT
+        eprintln!("{}", fr.unwrap_err());
+        todo!(); // NEXTNEXT
         assert!(matches!(
             fr,
             Err(BindingsBuildError::ModifierCollision { .. })
