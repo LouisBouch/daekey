@@ -1,15 +1,14 @@
 //! Create bindings through a builder.
 
 use std::{
-    cmp::Ordering,
     collections::{HashMap, HashSet},
     error::Error,
     fmt::{Debug, Display},
     sync::Arc,
 };
 
-use common_lib::bindings::{ActionId, Binding, BindingPolicy, Bindings};
-use common_lib::input::{KeyCode, ModifierMatch, Modifiers};
+use common_lib::bindings::{ActionId, Binding, BindingModifiers, BindingPolicy, Bindings};
+use common_lib::input::{KeyCode, Modifiers};
 
 use crate::{
     action::{Action, BuiltinAction, Runnable},
@@ -29,7 +28,7 @@ pub enum BindingsBuildError {
         /// Concerned key.
         key: KeyCode,
         /// Associated modifiers.
-        modifiers: ModifierMatch,
+        modifiers: BindingModifiers,
     },
     /// Collisions between [`ModifierMatch::AtLeast`] bindings exist.
     ///
@@ -48,6 +47,7 @@ impl Display for BindingsBuildError {
                 )
             }
             BindingsBuildError::ModifierCollision(hash_map) => {
+                // TODO: Refactor display code now that the collision map means something else.
                 let mut suggested = HashSet::new();
                 writeln!(
                     f,
@@ -111,7 +111,11 @@ impl BindingsBuilder {
         self.max_threads_per_binding = max_threads;
     }
     /// Create a new binding and return a mutable reference to it.
-    pub fn bind(&mut self, key: KeyCode, modifiers: ModifierMatch) -> &mut PendingBinding {
+    pub fn bind(
+        &mut self,
+        key: KeyCode,
+        modifiers: impl Into<BindingModifiers>,
+    ) -> &mut PendingBinding {
         self.pending.push_mut(PendingBinding::new(key, modifiers))
     }
     /// Turn the pending bindings into the key bindings.
@@ -164,20 +168,55 @@ impl BindingsBuilder {
         })
     }
 }
+pub struct Exact(Modifiers);
+impl Exact {
+    pub fn new(modifiers: Modifiers) -> Self {
+        Exact(modifiers)
+    }
+}
+impl From<Exact> for BindingModifiers {
+    fn from(value: Exact) -> Self {
+        BindingModifiers::Exact(value.0)
+    }
+}
+pub struct AtLeast {
+    modifiers: Modifiers,
+    priority: u32,
+}
+impl AtLeast {
+    pub fn new(modifiers: Modifiers) -> Self {
+        AtLeast {
+            modifiers,
+            priority: 0,
+        }
+    }
+    pub fn priority(mut self, priority: u32) -> Self {
+        self.priority = priority;
+        self
+    }
+}
+impl From<AtLeast> for BindingModifiers {
+    fn from(value: AtLeast) -> Self {
+        BindingModifiers::AtLeast {
+            modifiers: value.modifiers,
+            priority: value.priority,
+        }
+    }
+}
 /// Store information about a future binding.
 pub struct PendingBinding {
     key: KeyCode,
-    modifiers: ModifierMatch,
+    modifiers: BindingModifiers,
     policy: BindingPolicy,
     active_when_paused: bool,
     on_press: Option<PendingAction>,
     on_release: Option<PendingAction>,
 }
 impl PendingBinding {
-    fn new(key: KeyCode, modifiers: ModifierMatch) -> Self {
+    fn new(key: KeyCode, modifiers: impl Into<BindingModifiers>) -> Self {
         Self {
             key,
-            modifiers,
+            modifiers: modifiers.into(),
             policy: DEFAULT_BINDING_POLICY,
             active_when_paused: DEFAULT_ACTIVE_ON_PAUSE,
             on_press: None,
@@ -303,6 +342,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::{AtLeast, Exact};
     #[test]
     fn no_bindings() {
         let b = BindingsBuilder::new();
@@ -315,12 +355,9 @@ mod tests {
     #[test]
     fn empty_bindings() {
         let mut b = BindingsBuilder::new();
-        b.bind(KeyCode::KEY_A, ModifierMatch::Exact(Modifiers::RIGHT_SHIFT));
-        b.bind(
-            KeyCode::KEY_A,
-            ModifierMatch::AtLeast(Modifiers::RIGHT_SHIFT),
-        );
-        b.bind(KeyCode::KEY_B, ModifierMatch::Exact(Modifiers::RIGHT_SHIFT));
+        b.bind(KeyCode::KEY_A, Exact::new(Modifiers::RIGHT_SHIFT));
+        b.bind(KeyCode::KEY_A, AtLeast::new(Modifiers::RIGHT_SHIFT));
+        b.bind(KeyCode::KEY_B, Exact::new(Modifiers::RIGHT_SHIFT));
         let fr = b.build();
         assert!(fr.is_ok());
         let (bindings, actions) = fr.unwrap().deconstruct();
@@ -330,17 +367,14 @@ mod tests {
     #[test]
     fn built_bindings() {
         let mut b = BindingsBuilder::new();
-        b.bind(KeyCode::KEY_A, ModifierMatch::Exact(Modifiers::RIGHT_SHIFT))
+        b.bind(KeyCode::KEY_A, Exact::new(Modifiers::RIGHT_SHIFT))
             .on_press(|_| ())
             .on_release(PendingRunnable::new(|_| ()).max_threads(5));
-        b.bind(
-            KeyCode::KEY_A,
-            ModifierMatch::AtLeast(Modifiers::RIGHT_SHIFT),
-        )
-        .on_press(BuiltinAction::Close)
-        .forward()
-        .active_when_paused();
-        b.bind(KeyCode::KEY_B, ModifierMatch::Exact(Modifiers::RIGHT_SHIFT));
+        b.bind(KeyCode::KEY_A, AtLeast::new(Modifiers::RIGHT_SHIFT))
+            .on_press(BuiltinAction::Close)
+            .forward()
+            .active_when_paused();
+        b.bind(KeyCode::KEY_B, Exact::new(Modifiers::RIGHT_SHIFT));
         let fr = b.build();
         assert!(fr.is_ok());
         let (bindings, actions) = fr.unwrap().deconstruct();
@@ -350,39 +384,33 @@ mod tests {
     #[test]
     fn duplicate_bindings() {
         let mut b = BindingsBuilder::new();
-        b.bind(KeyCode::KEY_A, ModifierMatch::Exact(Modifiers::RIGHT_SHIFT));
-        b.bind(
-            KeyCode::KEY_A,
-            ModifierMatch::AtLeast(Modifiers::RIGHT_SHIFT),
-        );
-        b.bind(KeyCode::KEY_B, ModifierMatch::Exact(Modifiers::RIGHT_SHIFT));
-        b.bind(KeyCode::KEY_B, ModifierMatch::Exact(Modifiers::RIGHT_SHIFT));
-        b.bind(KeyCode::KEY_A, ModifierMatch::Exact(Modifiers::RIGHT_SHIFT));
-        b.bind(KeyCode::KEY_A, ModifierMatch::Exact(Modifiers::RIGHT_SHIFT));
+        b.bind(KeyCode::KEY_A, Exact::new(Modifiers::RIGHT_SHIFT));
+        b.bind(KeyCode::KEY_A, AtLeast::new(Modifiers::RIGHT_SHIFT));
+        b.bind(KeyCode::KEY_B, Exact::new(Modifiers::RIGHT_SHIFT));
+        b.bind(KeyCode::KEY_B, Exact::new(Modifiers::RIGHT_SHIFT));
+        b.bind(KeyCode::KEY_A, Exact::new(Modifiers::RIGHT_SHIFT));
+        b.bind(KeyCode::KEY_A, Exact::new(Modifiers::RIGHT_SHIFT));
         let fr = b.build();
         assert!(matches!(
             fr,
             Err(BindingsBuildError::DuplicateBinding { key, modifiers })
-            if (key == KeyCode::KEY_B) && (modifiers == ModifierMatch::Exact(Modifiers::RIGHT_SHIFT))
+            if (key == KeyCode::KEY_B) && matches!(modifiers, BindingModifiers::Exact(Modifiers::RIGHT_SHIFT))
         ));
     }
     #[test]
     fn simple_colliding_bindings() {
         let mut b = BindingsBuilder::new();
-        b.bind(KeyCode::KEY_B, ModifierMatch::AtLeast(Modifiers::LEFT_ALT));
-        b.bind(
-            KeyCode::KEY_B,
-            ModifierMatch::AtLeast(Modifiers::LEFT_SHIFT),
-        );
+        b.bind(KeyCode::KEY_B, AtLeast::new(Modifiers::LEFT_ALT));
+        b.bind(KeyCode::KEY_B, AtLeast::new(Modifiers::LEFT_SHIFT));
 
-        b.bind(KeyCode::KEY_A, ModifierMatch::AtLeast(Modifiers::LEFT_ALT));
+        b.bind(KeyCode::KEY_A, AtLeast::new(Modifiers::LEFT_ALT));
+        b.bind(KeyCode::KEY_A, AtLeast::new(Modifiers::LEFT_SHIFT));
+        b.bind(KeyCode::KEY_A, AtLeast::new(Modifiers::LEFT_CTRL));
+
         b.bind(
             KeyCode::KEY_A,
-            ModifierMatch::AtLeast(Modifiers::LEFT_SHIFT),
+            Exact::new(Modifiers::LEFT_SHIFT | Modifiers::LEFT_ALT),
         );
-        b.bind(KeyCode::KEY_A, ModifierMatch::AtLeast(Modifiers::LEFT_CTRL));
-
-        b.bind(KeyCode::KEY_A, ModifierMatch::Exact(Modifiers::LEFT_SHIFT | Modifiers::LEFT_ALT));
         // TODO: Continue example such that shift+alt is only needed because shift+ctrl+alt is not bound.
         // This should then NOT add the binding in the suggestion because shft+ctrl+alt will be
         // added later.

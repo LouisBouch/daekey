@@ -2,11 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::input::{KeyCode, ModifierMatch, Modifiers};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::input::{KeyCode, Modifiers};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Id for an action.
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Copy)]
 pub struct ActionId(u64);
 impl ActionId {
     pub fn new(id: u64) -> Self {
@@ -30,12 +30,12 @@ impl Default for BindingPolicy {
     }
 }
 /// A struct that wraps what a binding needs.
-#[derive(Debug)]
+#[derive(Debug, Copy, Clone)]
 pub struct Binding {
     /// Key for the binding.
     pub key: KeyCode,
     /// Required modifiers for the binding.
-    pub modifiers: ModifierMatch,
+    pub modifiers: BindingModifiers,
     /// Policy of the binding.
     pub policy: BindingPolicy,
     /// `true` if the binding should run when the client is paused.
@@ -44,6 +44,41 @@ pub struct Binding {
     pub on_press: Option<ActionId>,
     /// Id of the action for a release on the client side.
     pub on_release: Option<ActionId>,
+}
+impl Binding {
+    fn into_parts(&self) -> (KeyCode, BindingModifiers, Edges) {
+        let Binding {
+            key,
+            modifiers,
+            policy,
+            active_when_paused,
+            on_press,
+            on_release,
+        } = *self;
+        let edges = Edges {
+            press: on_press,
+            release: on_release,
+            policy: policy,
+            active_when_paused: active_when_paused,
+        };
+        (key, modifiers, edges)
+    }
+    fn from_parts(key: KeyCode, modifiers: BindingModifiers, edges: Edges) -> Self {
+        let Edges {
+            press: on_press,
+            release: on_release,
+            policy,
+            active_when_paused,
+        } = edges;
+        Self {
+            key,
+            modifiers,
+            policy,
+            active_when_paused,
+            on_press,
+            on_release,
+        }
+    }
 }
 /// Bindings associated with each key.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -63,37 +98,28 @@ impl Bindings {
     ///
     /// Returns previous [`Binding`] associated with key+modifiers, if any.
     pub fn insert(&mut self, binding: Binding) -> Option<Binding> {
-        let Binding {
-            key,
-            modifiers,
-            policy,
-            active_when_paused,
-            on_press,
-            on_release,
-        } = binding;
-        let edges = Edges {
-            press: on_press,
-            release: on_release,
-            policy: policy,
-            active_when_paused: active_when_paused,
-        };
+        let (key, modifiers, edges) = binding.into_parts();
         let mod_map = self.0.entry(key).or_default();
-        mod_map.insert(modifiers, edges).map(|v| {
-            let Edges {
-                press,
-                release,
-                policy,
-                active_when_paused,
-            } = v;
-            Binding {
-                key,
+        match modifiers {
+            BindingModifiers::Exact(modifiers) => mod_map
+                .insert_exact(modifiers, edges)
+                .map(|edges| Binding::from_parts(key, BindingModifiers::Exact(modifiers), edges)),
+            BindingModifiers::AtLeast {
                 modifiers,
-                policy,
-                active_when_paused,
-                on_press: press,
-                on_release: release,
-            }
-        })
+                priority,
+            } => mod_map.insert_at_least(modifiers, edges, priority).map(
+                |AtLeastBinding { priority, value }| {
+                    Binding::from_parts(
+                        key,
+                        BindingModifiers::AtLeast {
+                            modifiers,
+                            priority,
+                        },
+                        value,
+                    )
+                },
+            ),
+        }
     }
     /// Collisions between at-least modifier bindings. Each map key represents a combination of
     /// modifiers with key that could be pressed.
@@ -123,6 +149,11 @@ enum BindState {
     Bound,
     ToBind,
 }
+#[derive(Debug, Copy, Clone)]
+pub enum BindingModifiers {
+    Exact(Modifiers),
+    AtLeast { modifiers: Modifiers, priority: u32 },
+}
 /// Map of at-least and exact modifiers and their associated value.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct ModifierMap<T> {
@@ -135,19 +166,18 @@ impl<T> ModifierMap<T> {
     pub fn new() -> Self {
         Default::default()
     }
-    /// Insert bindings with associated [`ModifierMatch`].
-    pub fn insert(&mut self, modifiers: ModifierMatch, v: T) -> Option<T> {
-        match modifiers {
-            ModifierMatch::AtLeast(m) => self.at_least.insert(m, v),
-            ModifierMatch::Exact(m) => self.exact.insert(m, v),
-        }
+    /// Insert exact bindings with associated [`Modifiers`].
+    pub fn insert_exact(&mut self, modifiers: Modifiers, v: T) -> Option<T> {
+        self.exact.insert(modifiers, v)
     }
-    /// Check whether a [`ModifierMatch`] is contained in the [`ModifierMap`].
-    pub fn contains_key(&self, modifiers: &ModifierMatch) -> bool {
-        match modifiers {
-            ModifierMatch::AtLeast(modifiers) => self.at_least.contains_key(modifiers),
-            ModifierMatch::Exact(modifiers) => self.exact.contains_key(modifiers),
-        }
+    /// Insert at-least bindings with associated [`Modifiers`] and `priority`.
+    pub fn insert_at_least(
+        &mut self,
+        modifiers: Modifiers,
+        v: T,
+        priority: u32,
+    ) -> Option<AtLeastBinding<T>> {
+        self.at_least.insert(modifiers, v, priority)
     }
     /// Collisions between at-least modifier bindings. Each map key represents a combination of
     /// modifiers with key that could be pressed.
@@ -160,73 +190,75 @@ impl<T> ModifierMap<T> {
     /// It will also include Shift+Ctrl+Alt because without it,
     pub fn collisions(&self) -> HashMap<Modifiers, HashSet<Modifiers>> {
         let mut collisions: HashMap<Modifiers, HashSet<Modifiers>> = HashMap::new();
-        use BindState::{Bound, ToBind};
-        let mut at_least_mod_layers: Vec<BTreeMap<AtLeastKey, BindState>> = Vec::new();
+        let mut at_least_mod_layers: Vec<BTreeSet<(AtLeastKey, u32)>> = Vec::new();
         // Fill array with arrays of modifiers with the same modifier count.
-        for (&AtLeastKey(modifiers), _) in self.at_least.bindings.iter() {
+        for (&AtLeastKey(modifiers), &AtLeastBinding { priority, value: _ }) in
+            self.at_least.bindings.iter()
+        {
             let count = modifiers.modifier_count() as usize;
             // Cannot conflict with no modifiers.
             if count == 0 {
                 continue;
             }
             if at_least_mod_layers.len() < count {
-                at_least_mod_layers.resize(count, BTreeMap::new());
+                at_least_mod_layers.resize(count, BTreeSet::new());
             }
-            at_least_mod_layers[count as usize - 1].insert(AtLeastKey(modifiers), Bound);
+            at_least_mod_layers[count as usize - 1].insert((AtLeastKey(modifiers), priority));
         }
         // Build the collisions map between AtLeast bindings.
         let mut mod_layer_index = 0;
         while mod_layer_index < at_least_mod_layers.len() {
-            let mod_layer = std::mem::take(&mut at_least_mod_layers[mod_layer_index]);
+            let mod_layer = &at_least_mod_layers[mod_layer_index];
             let len = mod_layer.len();
-            for (i, (AtLeastKey(mod_i), _)) in
+            for (i, (AtLeastKey(mod_i), priority_i)) in
                 mod_layer.iter().take(len.saturating_sub(1)).enumerate()
             {
                 let start = i + 1;
-                for (AtLeastKey(mod_o), _) in mod_layer.iter().skip(start).take(len - start) {
-                    let union = *mod_i | *mod_o;
-                    let union_mod_count = union.modifier_count() as usize;
-                    if at_least_mod_layers.len() < union_mod_count {
-                        at_least_mod_layers.resize(union_mod_count, BTreeMap::new());
+                for (AtLeastKey(mod_o), priority_o) in mod_layer.iter().take(len).skip(start) {
+                    if priority_i != priority_o {
+                        continue;
                     }
-                    if Self::union_needs_binding(*mod_i, *mod_o, &at_least_mod_layers, &self.exact)
-                    {
-                        let layer = &mut at_least_mod_layers[union_mod_count - 1];
-                        let entry = layer.entry(AtLeastKey(union)).or_insert(ToBind);
-                        assert_eq!(*entry, ToBind, "bound union {union:?} should be covered");
-                        let perm_collisions = collisions.entry(union).or_default();
-                        perm_collisions.insert(*mod_i);
-                        perm_collisions.insert(*mod_o);
+                    if Self::union_collides(
+                        *mod_i,
+                        *mod_o,
+                        *priority_i,
+                        &at_least_mod_layers,
+                        &self.exact,
+                    ) {
+                        collisions.entry(*mod_i).or_default().insert(*mod_o);
+                        collisions.entry(*mod_o).or_default().insert(*mod_i);
                     }
                 }
             }
             mod_layer_index += 1;
         }
-
         collisions
     }
     /// Checks whether the given exact and AtLeast modifiers prevent collisions for a specific modifiers union.
     /// If they do not prevent collisions, return `true`, if they do prevent collisions return `false`.
     ///
     /// Note that the modifiers must have the same count of individual modifiers.
-    fn union_needs_binding(
+    fn union_collides(
         a: Modifiers,
         b: Modifiers,
-        at_least: &[BTreeMap<AtLeastKey, BindState>],
+        priority: u32,
+        at_least: &[BTreeSet<(AtLeastKey, u32)>],
         exact_bindings: &HashMap<Modifiers, T>,
     ) -> bool {
         let union = a | b;
-        let ind_count = a.modifier_count() as usize;
+        let ind_mod_count = a.modifier_count() as usize;
 
         // Checks if a more specific AtLeast binding already covers the modifiers.
         let has_at_least_cover = |modi: Modifiers| {
+            let skip = ind_mod_count.saturating_sub(1);
             for tree in at_least
                 .iter()
-                .skip(ind_count)
-                .take(modi.modifier_count() as usize - ind_count)
+                .take(modi.modifier_count() as usize)
+                .skip(skip)
             {
-                if tree.iter().any(|(key, state)| {
-                    modi.contains(key.0) && !(key.0 == union && *state == BindState::ToBind)
+                if tree.iter().any(|(key, p)| {
+                    modi.contains(key.0)
+                        && (*p > priority || key.0.modifier_count() as usize > ind_mod_count)
                 }) {
                     return true;
                 }
@@ -282,8 +314,13 @@ impl Ord for AtLeastKey {
     }
 }
 #[derive(Serialize, Deserialize, Clone, Debug)]
+struct AtLeastBinding<T> {
+    priority: u32,
+    value: T,
+}
+#[derive(Serialize, Deserialize, Clone, Debug)]
 struct AtLeastBindings<T> {
-    bindings: BTreeMap<AtLeastKey, T>,
+    bindings: BTreeMap<AtLeastKey, AtLeastBinding<T>>,
 }
 impl<T> Default for AtLeastBindings<T> {
     fn default() -> Self {
@@ -296,52 +333,31 @@ impl<T> AtLeastBindings<T> {
     fn new() -> Self {
         Default::default()
     }
-    /// Add new modifier with its bindings.
+    /// Add new modifiers bitmap with its binding.
     /// If it did not have this key present, `None` is returned.
     /// If it did have this key present, the value is updated, and the old one is returned.
-    fn insert(&mut self, modifiers: Modifiers, value: T) -> Option<T> {
-        self.bindings.insert(AtLeastKey(modifiers), value)
+    fn insert(
+        &mut self,
+        modifiers: Modifiers,
+        value: T,
+        priority: u32,
+    ) -> Option<AtLeastBinding<T>> {
+        self.bindings
+            .insert(AtLeastKey(modifiers), AtLeastBinding { priority, value })
     }
     /// Check if key is already inserted.
     fn contains_key(&self, modifiers: &Modifiers) -> bool {
         self.bindings.contains_key(&AtLeastKey(*modifiers))
     }
-    /// Get all values whose [`Modifiers`] are contained within the argument's [`Modifiers`].
-    fn get_all(&self, modifiers: Modifiers) -> Vec<&T> {
-        let mut list = Vec::new();
-        for (&AtLeastKey(modi), edges) in self.bindings.iter() {
-            if modifiers.contains(modi) {
-                list.push(edges);
-            }
-        }
-        list
-    }
-    /// Get all values that match the most amount of modifiers possible.
-    fn get_most_specific(&self, modifiers: Modifiers) -> Vec<&T> {
-        let mut most_matching = 0;
-        let mut edges_list = Vec::new();
-        for (&AtLeastKey(modi), edges) in self.bindings.iter() {
-            if modifiers.contains(modi) {
-                let count = modi.modifier_count();
-                // Sorted in descending order, so just break when smaller count appears.
-                if count >= most_matching {
-                    most_matching = count;
-                    edges_list.push(edges);
-                } else {
-                    break;
-                }
-            }
-        }
-        edges_list
-    }
     /// Get the first binding that matches, prioritizing bindings with more modifiers.
-    fn get_first_match(&self, modifiers: Modifiers) -> Option<&T> {
-        for (&AtLeastKey(modi), v) in self.bindings.iter() {
-            if modifiers.contains(modi) {
-                return Some(&v);
-            }
-        }
-        None
+    fn find_match(&self, modifiers: Modifiers) -> Option<&T> {
+        todo!()
+        // for (&AtLeastKey(modi), v) in self.bindings.iter() {
+        //     if modifiers.contains(modi) {
+        //         return Some(&v.value);
+        //     }
+        // }
+        // None
     }
 }
 /// The actions and policies associated with each edge of a key stroke (press and release).
@@ -369,7 +385,6 @@ impl Default for Edges {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ModifierMatch::{AtLeast, Exact};
 
     #[test]
     fn test_colisions_three_single_and_one_double_modifiers() {
@@ -378,11 +393,11 @@ mod tests {
         let shift = Modifiers::LEFT_SHIFT;
         let ctrl = Modifiers::LEFT_CTRL;
         let alt = Modifiers::LEFT_ALT;
-        bindings.insert(AtLeast(shift), v);
-        bindings.insert(AtLeast(ctrl), v);
-        bindings.insert(AtLeast(alt), v);
-        bindings.insert(AtLeast(shift | ctrl), v);
-        bindings.insert(AtLeast(Modifiers::NONE), v);
+        bindings.insert_at_least(shift, v, 0);
+        bindings.insert_at_least(ctrl, v, 0);
+        bindings.insert_at_least(alt, v, 0);
+        bindings.insert_at_least(shift | ctrl, v, 0);
+        bindings.insert_at_least(Modifiers::NONE, v, 0);
 
         let collisions = bindings.collisions();
 
@@ -405,9 +420,9 @@ mod tests {
         let shift = Modifiers::LEFT_SHIFT;
         let ctrl = Modifiers::LEFT_CTRL;
         let alt = Modifiers::LEFT_ALT;
-        bindings.insert(AtLeast(shift), v);
-        bindings.insert(AtLeast(ctrl), v);
-        bindings.insert(AtLeast(alt), v);
+        bindings.insert_at_least(shift, v, 0);
+        bindings.insert_at_least(ctrl, v, 0);
+        bindings.insert_at_least(alt, v, 0);
 
         let collisions = bindings.collisions();
 
@@ -427,8 +442,8 @@ mod tests {
         let shift = Modifiers::LEFT_SHIFT;
         let ctrl = Modifiers::LEFT_CTRL;
 
-        bindings.insert(AtLeast(shift), v);
-        bindings.insert(AtLeast(ctrl), v);
+        bindings.insert_at_least(shift, v, 0);
+        bindings.insert_at_least(ctrl, v, 0);
 
         let collisions = bindings.collisions();
         let shift_ctrl_collision = collisions.get(&(shift | ctrl)).unwrap();
