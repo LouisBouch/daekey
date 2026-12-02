@@ -124,12 +124,9 @@ impl Bindings {
     /// Collisions between at-least modifier bindings. Each map key represents a combination of
     /// modifiers with key that could be pressed.
     /// The associated value describes at-least modifier bindings that conflict with the pressed modifiers.
-    /// Also contains collisions that are not yet present but that will be once the previous
-    /// collisions are handled.
     ///
-    /// For examplle, if Shift, Ctrl and Alt are bound, it will return
+    /// For examplle, if Shift, Ctrl and Alt are bound at the same priority, it will return
     /// that Shift+Ctrl collides with shift and ctrl, Ctrl+Alt collides with Ctrl and Alt and that Shift+Alt collide with Shift and Alt.
-    /// It will also include Shift+Ctrl+Alt because without it,
     pub fn collisions(&self) -> HashMap<(KeyCode, Modifiers), HashSet<Modifiers>> {
         let mut map = HashMap::new();
         for (keycode, modifiers_map) in self.0.iter() {
@@ -182,12 +179,9 @@ impl<T> ModifierMap<T> {
     /// Collisions between at-least modifier bindings. Each map key represents a combination of
     /// modifiers with key that could be pressed.
     /// The associated value describes at-least modifier bindings that conflict with the pressed modifiers.
-    /// Also contains collisions that are not yet present but that will be once the previous
-    /// collisions are handled.
     ///
-    /// For examplle, if Shift, Ctrl and Alt are bound, it will return
+    /// For examplle, if Shift, Ctrl and Alt are bound at the same priority, it will return
     /// that Shift+Ctrl collides with shift and ctrl, Ctrl+Alt collides with Ctrl and Alt and that Shift+Alt collide with Shift and Alt.
-    /// It will also include Shift+Ctrl+Alt because without it,
     pub fn collisions(&self) -> HashMap<Modifiers, HashSet<Modifiers>> {
         let mut collisions: HashMap<Modifiers, HashSet<Modifiers>> = HashMap::new();
         let mut at_least_mod_layers: Vec<BTreeSet<(AtLeastKey, u32)>> = Vec::new();
@@ -214,7 +208,9 @@ impl<T> ModifierMap<T> {
                 mod_layer.iter().take(len.saturating_sub(1)).enumerate()
             {
                 let start = i + 1;
-                for (AtLeastKey(mod_o), priority_o) in mod_layer.iter().take(len).skip(start) {
+                for (AtLeastKey(mod_o), priority_o) in
+                    mod_layer.iter().skip(start).take(len - start)
+                {
                     if priority_i != priority_o {
                         continue;
                     }
@@ -401,17 +397,15 @@ mod tests {
 
         let collisions = bindings.collisions();
 
-        let alt_shift_ctrl_collision = collisions.get(&(shift | alt | ctrl)).unwrap();
-        assert!(alt_shift_ctrl_collision.contains(&(shift | alt)));
-        assert!(alt_shift_ctrl_collision.contains(&(shift | ctrl)));
-        assert!(alt_shift_ctrl_collision.contains(&(alt | ctrl)));
+        let alt_collision = collisions.get(&(alt)).unwrap();
+        assert!(alt_collision.contains(&ctrl));
+        assert!(alt_collision.contains(&shift));
 
-        let alt_ctrl_collision = collisions.get(&(alt | ctrl)).unwrap();
-        assert!(alt_ctrl_collision.contains(&alt));
-        assert!(alt_ctrl_collision.contains(&ctrl));
+        let ctrl_collision = collisions.get(&(ctrl)).unwrap();
+        assert!(ctrl_collision.contains(&alt));
 
-        let shift_ctrl_collision = collisions.get(&(shift | ctrl));
-        assert!(shift_ctrl_collision.is_none());
+        let shift_collision = collisions.get(&(shift)).unwrap();
+        assert!(shift_collision.contains(&alt));
     }
     #[test]
     fn test_colisions_three_single_modifiers() {
@@ -426,14 +420,17 @@ mod tests {
 
         let collisions = bindings.collisions();
 
-        let alt_ctrl_collision = collisions.get(&(alt | ctrl)).unwrap();
-        assert!(alt_ctrl_collision.contains(&ctrl));
-        assert!(alt_ctrl_collision.contains(&alt));
+        let alt_collision = collisions.get(&(alt)).unwrap();
+        assert!(alt_collision.contains(&ctrl));
+        assert!(alt_collision.contains(&shift));
 
-        let alt_shift_ctrl_collision = collisions.get(&(shift | alt | ctrl)).unwrap();
-        assert!(alt_shift_ctrl_collision.contains(&(shift | ctrl)));
-        assert!(alt_shift_ctrl_collision.contains(&(alt | ctrl)));
-        assert!(alt_shift_ctrl_collision.contains(&(shift | alt)));
+        let ctrl_collision = collisions.get(&(ctrl)).unwrap();
+        assert!(ctrl_collision.contains(&alt));
+        assert!(ctrl_collision.contains(&shift));
+
+        let shift_collision = collisions.get(&(shift)).unwrap();
+        assert!(shift_collision.contains(&alt));
+        assert!(shift_collision.contains(&ctrl));
     }
     #[test]
     fn test_colisions_two_single_modifiers() {
@@ -446,8 +443,9 @@ mod tests {
         bindings.insert_at_least(ctrl, v, 0);
 
         let collisions = bindings.collisions();
-        let shift_ctrl_collision = collisions.get(&(shift | ctrl)).unwrap();
-        assert!(shift_ctrl_collision.contains(&shift));
-        assert!(shift_ctrl_collision.contains(&ctrl));
+        let shift_collision = collisions.get(&(shift)).unwrap();
+        let ctrl_collision = collisions.get(&(ctrl)).unwrap();
+        assert!(ctrl_collision.contains(&shift));
+        assert!(shift_collision.contains(&ctrl));
     }
 }

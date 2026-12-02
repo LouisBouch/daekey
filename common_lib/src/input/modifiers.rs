@@ -1,6 +1,9 @@
 //! Exposes bit flags for different modifiers.
 
-use std::{fmt::Debug, ops::BitOr};
+use std::{
+    fmt::{Debug, Display},
+    ops::BitOr,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -83,6 +86,16 @@ impl Modifiers {
         Self::LEFT_META,
         Self::RIGHT_META,
     ];
+    const NAMED_ALL_LIST: [(Modifiers, &str); 8] = [
+        (Self::LEFT_SHIFT, "Left_Shift"),
+        (Self::RIGHT_SHIFT, "Right_Shift"),
+        (Self::LEFT_ALT, "Left_Alt"),
+        (Self::RIGHT_ALT, "Right_Alt"),
+        (Self::LEFT_META, "Left_Meta"),
+        (Self::RIGHT_META, "Right_Meta"),
+        (Self::LEFT_CTRL, "Left_Ctrl"),
+        (Self::RIGHT_CTRL, "Right_Ctrl"),
+    ];
 }
 impl BitOr for Modifiers {
     type Output = Self;
@@ -92,19 +105,9 @@ impl BitOr for Modifiers {
 }
 impl Debug for Modifiers {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let modifier_list: [(Modifiers, &str); 8] = [
-            (Self::LEFT_SHIFT, "Left_Shift"),
-            (Self::RIGHT_SHIFT, "Right_Shift"),
-            (Self::LEFT_ALT, "Left_Alt"),
-            (Self::RIGHT_ALT, "Right_Alt"),
-            (Self::LEFT_META, "Left_Meta"),
-            (Self::RIGHT_META, "Right_Meta"),
-            (Self::LEFT_CTRL, "Left_Ctrl"),
-            (Self::RIGHT_CTRL, "Right_Ctrl"),
-        ];
         f.write_str("Modifiers(")?;
         let mut first = true;
-        for (modi, string_modi) in modifier_list {
+        for (modi, string_modi) in Self::NAMED_ALL_LIST {
             if self.contains(modi) {
                 if !first {
                     f.write_str(" | ")?;
@@ -114,5 +117,20 @@ impl Debug for Modifiers {
             }
         }
         f.write_str(")")
+    }
+}
+impl Display for Modifiers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut first = true;
+        for (modi, string_modi) in Self::NAMED_ALL_LIST {
+            if self.contains(modi) {
+                if !first {
+                    f.write_str("+")?;
+                }
+                f.write_str(string_modi)?;
+                first = false;
+            }
+        }
+        Ok(())
     }
 }

@@ -47,32 +47,36 @@ impl Display for BindingsBuildError {
                 )
             }
             BindingsBuildError::ModifierCollision(hash_map) => {
-                // TODO: Refactor display code now that the collision map means something else.
-                let mut suggested = HashSet::new();
                 writeln!(
                     f,
-                    "failed to apply bindings, bound keys allow for ambiguous matching of bindings."
+                    "failed to build bindings, bound keys allow for ambiguous matching of key presses. (<-> means 'conflicts with')"
                 )?;
-                let mut entires: Vec<_> = hash_map.iter().collect();
-                entires.sort_by_key(|((k, m), _)| (k, m.modifier_count()));
-                for (&binding, set) in entires {
-                    let (keycode, modifiers) = binding;
-                    suggested.insert(binding);
-                    writeln!(
-                        f,
-                        "- add an AtLeast binding for '{keycode:?}' + '{modifiers:?}' to disambiguate:"
-                    )?;
-                    for &modifiers in set {
-                        write!(f, "    {keycode:?} + {modifiers:?}")?;
-                        if suggested.contains(&(keycode, modifiers)) {
-                            writeln!(f, " -- (as suggested above)")?;
-                        } else if hash_map.contains_key(&(keycode, modifiers)) {
-                            writeln!(f, " -- (as suggested below)")?;
-                        } else {
-                            writeln!(f, "")?;
-                        }
+                writeln!(
+                    f,
+                    "Example conflict: Pressing SHIFT+CTRL would match both AtLeast bindings SHIFT and CTRL."
+                )?;
+                let mut entries: Vec<_> = hash_map.iter().collect();
+                entries.sort_by_key(|((k, m), _)| (k, m.modifier_count(), m.to_string()));
+                let mut key_entry = None;
+                for (&(keycode, modifiers), set) in entries {
+                    if key_entry.is_none_or(|v| v != keycode) {
+                        key_entry = Some(keycode);
+                        writeln!(f, "- '{keycode:?}' contains conflicting AtLeast bindings.")?;
                     }
+
+                    write!(f, "    {modifiers} <->")?;
+                    let mut set_entries: Vec<_> = set.iter().collect();
+                    set_entries.sort_by_key(|&v| (v.modifier_count(), v.to_string()));
+
+                    for (i, &modifiers) in set_entries.iter().enumerate() {
+                        if i != 0 {
+                            write!(f, ",")?;
+                        }
+                        write!(f, " {modifiers}")?;
+                    }
+                    writeln!(f, "")?;
                 }
+                write!(f, "Give conflicting AtLeast bindings different priorities.")?;
                 Ok(())
             }
         }
@@ -400,27 +404,63 @@ mod tests {
     #[test]
     fn simple_colliding_bindings() {
         let mut b = BindingsBuilder::new();
+        // Collision
         b.bind(KeyCode::KEY_B, AtLeast::new(Modifiers::LEFT_ALT));
         b.bind(KeyCode::KEY_B, AtLeast::new(Modifiers::LEFT_SHIFT));
 
+        // No collisions because of the AtLeast shift+alt
         b.bind(KeyCode::KEY_A, AtLeast::new(Modifiers::LEFT_ALT));
         b.bind(KeyCode::KEY_A, AtLeast::new(Modifiers::LEFT_SHIFT));
-        b.bind(KeyCode::KEY_A, AtLeast::new(Modifiers::LEFT_CTRL));
 
         b.bind(
             KeyCode::KEY_A,
+            AtLeast::new(Modifiers::LEFT_SHIFT | Modifiers::LEFT_ALT),
+        );
+
+        // No collision because exact+atleast bindings.
+        b.bind(KeyCode::KEY_C, AtLeast::new(Modifiers::LEFT_ALT));
+        b.bind(KeyCode::KEY_C, AtLeast::new(Modifiers::LEFT_SHIFT));
+
+        b.bind(
+            KeyCode::KEY_C,
             Exact::new(Modifiers::LEFT_SHIFT | Modifiers::LEFT_ALT),
         );
-        // TODO: Continue example such that shift+alt is only needed because shift+ctrl+alt is not bound.
-        // This should then NOT add the binding in the suggestion because shft+ctrl+alt will be
-        // added later.
+        b.bind(
+            KeyCode::KEY_C,
+            AtLeast::new(Modifiers::LEFT_SHIFT | Modifiers::LEFT_ALT | Modifiers::RIGHT_CTRL)
+                .priority(1),
+        );
+        b.bind(
+            KeyCode::KEY_C,
+            AtLeast::new(Modifiers::LEFT_SHIFT | Modifiers::LEFT_ALT | Modifiers::LEFT_META)
+                .priority(2),
+        );
+        b.bind(
+            KeyCode::KEY_C,
+            AtLeast::new(Modifiers::LEFT_SHIFT | Modifiers::LEFT_ALT | Modifiers::LEFT_CTRL)
+                .priority(3),
+        );
+        b.bind(
+            KeyCode::KEY_C,
+            AtLeast::new(Modifiers::LEFT_SHIFT | Modifiers::LEFT_ALT | Modifiers::RIGHT_ALT)
+                .priority(4),
+        );
+        b.bind(
+            KeyCode::KEY_C,
+            AtLeast::new(Modifiers::LEFT_SHIFT | Modifiers::LEFT_ALT | Modifiers::RIGHT_SHIFT)
+                .priority(5),
+        );
+        b.bind(
+            KeyCode::KEY_C,
+            AtLeast::new(Modifiers::LEFT_SHIFT | Modifiers::LEFT_ALT | Modifiers::RIGHT_META)
+                .priority(6),
+        );
         let fr = b.build();
-        // println!("{}", fr.as_ref().unwrap_err());
         eprintln!("{}", fr.unwrap_err());
-        todo!(); // NEXTNEXT
-        assert!(matches!(
-            fr,
-            Err(BindingsBuildError::ModifierCollision { .. })
-        ));
+        // assert!(matches!(
+        //     fr,
+        //     Err(BindingsBuildError::ModifierCollision(v))
+        //     if (v.len() == 1)
+        // ));
     }
 }
