@@ -141,11 +141,6 @@ impl Bindings {
 //TODO: Maybe make moudle from ModifierMap<T> with its content (not Edges cause its not its content
 //before someone sets T to be Edges)
 
-#[derive(Debug, PartialEq, Eq, Clone)]
-enum BindState {
-    Bound,
-    ToBind,
-}
 #[derive(Debug, Copy, Clone)]
 pub enum BindingModifiers {
     Exact(Modifiers),

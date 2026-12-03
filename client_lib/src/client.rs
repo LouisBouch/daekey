@@ -8,12 +8,15 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use common_lib::ipc::{
-    channel::{
-        rx::Rx,
-        tx::{SendError, SerializeError, Tx},
+use common_lib::{
+    format_error::{ErrorContext, print_err},
+    ipc::{
+        channel::{
+            rx::{ReceiveError, Rx},
+            tx::{SendError, SerializeError, Tx},
+        },
+        message::{FromClient, FromDaemon},
     },
-    message::{FromClient, FromDaemon},
 };
 
 use crate::{
@@ -80,14 +83,14 @@ impl Error for InstantiationError {
 #[derive(Debug)]
 /// Possible errors when running the [`Client`].
 pub enum RunError {
-    /// Socket to the daemon was disconnected.
-    SocketConnection,
+    /// Fatal error when trying to receive a message form the daemon.
+    FatalReceive(ReceiveError),
 }
 impl Display for RunError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RunError::SocketConnection => {
-                write!(f, "the daemon's socket closed unexpectedly")
+            RunError::FatalReceive(_) => {
+                write!(f, "fatal error when trying to receive message from daemon, receiver is now unusable")
             }
         }
     }
@@ -95,7 +98,7 @@ impl Display for RunError {
 impl Error for RunError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            RunError::SocketConnection => None,
+            RunError::FatalReceive(receive_error) => Some(receive_error),
         }
     }
 }
@@ -139,20 +142,12 @@ impl Client {
     /// Start the client.
     pub fn run(&mut self) -> Result<(), RunError> {
         loop {
-            match self.daemon_rx.recv() {
-                // TODO: NEXT add message types and handle error from receiver. Improve [`RunError`].
-                Ok(m) => match m {
-                    Ok(_) => todo!(),
-                    Err(_) => todo!(),
-                },
+            match self.daemon_rx.recv().map_err(RunError::FatalReceive)? {
+                // TODO: NEXT handle received message.
+                Ok(m) => todo!(),
                 Err(e) => {
-                    // For a regular socket, DeserializeUnexpectedEnd represents disconnect.
-
-                    // if e == postcard::Error::DeserializeUnexpectedEnd {
-                    //     return Err(RunError::SocketConnection);
-                    // }
-                    // let ctx = "failed to receive message from the daemon, skipping";
-                    // print_err(&ErrorContext::new(ctx.into(), &e));
+                    let ctx = "failed to serialize message from daemon, skipping";
+                    print_err(&ErrorContext::new(ctx.into(), &e));
                 }
             }
         }

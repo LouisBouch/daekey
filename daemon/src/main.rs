@@ -1,5 +1,11 @@
 use common_lib::format_error::print_err;
-use std::{error::Error, fmt::Display, process::ExitCode};
+use std::{
+    error::Error,
+    fmt::{Display, write},
+    process::ExitCode,
+};
+
+use crate::{core::RuntimeError, fd_transfer::FdTransferError};
 
 mod client_gateway;
 pub mod compositor_interface;
@@ -14,16 +20,25 @@ pub mod watcher;
 #[derive(Debug)]
 pub enum RunError {
     /// Arguments given to binary are invalid.
-    Arguments,
+    WrongArguments(String),
+    /// Error while the daemon was running.
+    DaemonError(RuntimeError),
+    /// Error when transferring the fd.
+    FdHelperError(FdTransferError),
 }
 impl Display for RunError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RunError::Arguments => {
+            RunError::WrongArguments(args) => {
                 write!(
                     f,
-                    "arguments given to the binary are invalid, must either be run without any arguments or with the `helper` subcommand"
+                    "invalid flag/subcommand `{}` - either run daemon without arguments or with the `helper` subcommand to obtain a socket connection from stdout",
+                    args
                 )
+            }
+            RunError::DaemonError(_) => write!(f, "unexpected termination of the daemon"),
+            RunError::FdHelperError(_) => {
+                write!(f, "failed to connect to daemon and create new socket")
             }
         }
     }
@@ -31,36 +46,35 @@ impl Display for RunError {
 impl Error for RunError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            RunError::Arguments => None,
+            RunError::WrongArguments(_) => None,
+            RunError::DaemonError(runtime_error) => Some(runtime_error),
+            RunError::FdHelperError(fd_transfer_error) => Some(fd_transfer_error),
         }
     }
 }
 fn main() -> ExitCode {
-    // Obtained by running cargo run --bin daemon -- value
+    // Reached by running cargo run --bin daemon -- helper/NONE
     let res = run();
     if let Err(e) = res {
-        print_err(&*e);
+        print_err(&e);
         return ExitCode::FAILURE;
     };
     ExitCode::SUCCESS
 }
 /// Run the daemon.
-fn run() -> Result<(), Box<dyn Error + 'static>> {
+fn run() -> Result<(), RunError> {
     let arg = std::env::args().nth(1);
     let helper_subcommand = "helper";
     match arg {
         None => {
             // Should never return. If it does, it means an error occured.
-            return Err(Box::new(core::launch_daemon()) as Box<dyn Error>);
+            Err(RunError::DaemonError(core::launch_daemon()))
         }
         Some(arg) => {
             if arg == helper_subcommand {
-                fd_transfer::run_fd_transferer().map_err(|e| Box::new(e) as Box<dyn Error>)
+                fd_transfer::run_fd_transferer().map_err(RunError::FdHelperError)
             } else {
-                eprintln!(
-                    "Invalid flag/subcommand. Either run daemon without arguments or with the `helper` subcommand to obtain a socket connection from stdout."
-                );
-                return Err(Box::new(RunError::Arguments) as Box<dyn Error>);
+                Err(RunError::WrongArguments(arg))
             }
         }
     }
