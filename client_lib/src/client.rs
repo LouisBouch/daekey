@@ -3,12 +3,13 @@
 use std::{
     collections::HashMap,
     error::Error,
-    fmt::Display,
+    fmt::{Display, write},
     io,
     sync::{Arc, Mutex},
 };
 
 use common_lib::{
+    bindings::ActionId,
     format_error::{ErrorContext, print_err},
     ipc::{
         channel::{
@@ -85,12 +86,23 @@ impl Error for InstantiationError {
 pub enum RunError {
     /// Fatal error when trying to receive a message form the daemon.
     FatalReceive(ReceiveError),
+    /// Fatal error when trying to send a message to the daemon.
+    FatalSend(SendError),
 }
 impl Display for RunError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RunError::FatalReceive(_) => {
-                write!(f, "fatal error when trying to receive message from daemon, receiver is now unusable")
+                write!(
+                    f,
+                    "fatal error when trying to receive message from daemon, receiver is now unusable"
+                )
+            }
+            RunError::FatalSend(_) => {
+                write!(
+                    f,
+                    "fatal error when trying to send message to daemon, receiver is now unusable"
+                )
             }
         }
     }
@@ -99,6 +111,36 @@ impl Error for RunError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             RunError::FatalReceive(receive_error) => Some(receive_error),
+            RunError::FatalSend(send_error) => Some(send_error),
+        }
+    }
+}
+
+/// Error while executing an [`Action`].
+#[derive(Debug)]
+pub enum ExecuteActionError {
+    /// No threads left to run [`Action::Custom`].
+    NoThread,
+    /// Failed to Serialize beofre sending a message.
+    Serialize(SerializeError),
+    /// Error when sending to the daemon.
+    Send(SendError),
+}
+impl Display for ExecuteActionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ExecuteActionError::NoThread => write!(f, "no thread available to run action"),
+            ExecuteActionError::Serialize(_) => write!(f, "failed to serialize message to daemon"),
+            ExecuteActionError::Send(_) => write!(f, "failed to send message to daemon"),
+        }
+    }
+}
+impl Error for ExecuteActionError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            ExecuteActionError::NoThread => None,
+            ExecuteActionError::Serialize(serialize_error) => Some(serialize_error),
+            ExecuteActionError::Send(send_error) => Some(send_error),
         }
     }
 }
@@ -107,6 +149,8 @@ impl Error for RunError {
 pub struct Client {
     /// The connection that will receive messages from the daemon.
     daemon_rx: Rx<FromDaemon>,
+    /// The connection that will send messages to the daemon.
+    daemon_tx: Tx<FromClient>,
     /// The list of [`Action`] the client can execute.
     actions: Vec<Action>,
 }
@@ -137,19 +181,45 @@ impl Client {
             .map_err(InstantiationError::BindingSend)?
             .map_err(InstantiationError::BindingSerialization)?;
 
-        Ok(Self { daemon_rx, actions })
+        Ok(Self {
+            daemon_rx,
+            daemon_tx,
+            actions,
+        })
     }
     /// Start the client.
     pub fn run(&mut self) -> Result<(), RunError> {
         loop {
             match self.daemon_rx.recv().map_err(RunError::FatalReceive)? {
-                // TODO: NEXT handle received message.
-                Ok(m) => todo!(),
+                Ok(m) => match m {
+                    FromDaemon::Execute(action_id) => match self.execute_action(action_id) {
+                        Ok(_) => (),
+                        Err(ExecuteActionError::Send(e)) => return Err(RunError::FatalSend(e)),
+                        Err(e) => {
+                            print_err(&ErrorContext::new("failed to execute action".into(), &e))
+                        }
+                    },
+                },
                 Err(e) => {
                     let ctx = "failed to serialize message from daemon, skipping";
                     print_err(&ErrorContext::new(ctx.into(), &e));
                 }
             }
+        }
+    }
+    /// Execute an action given its action_id
+    fn execute_action(&mut self, action_id: ActionId) -> Result<(), ExecuteActionError> {
+        let action = &self.actions[action_id.id() as usize];
+        match action {
+            Action::Custom(runnable) => runnable.run().map_err(|_| ExecuteActionError::NoThread),
+            Action::Builtin(builtin_action) => match builtin_action {
+                crate::action::BuiltinAction::SetPause(paused) => {
+                    self.daemon_tx.send(&FromClient::SetPause(*paused))
+                }
+                crate::action::BuiltinAction::Close => self.daemon_tx.send(&FromClient::Close),
+            }
+            .map_err(ExecuteActionError::Send)?
+            .map_err(ExecuteActionError::Serialize),
         }
     }
 }

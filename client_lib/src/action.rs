@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::{daemon_handle::DaemonHandle, thread_pool::ThreadPool};
+use crate::{daemon_handle::DaemonHandle, thread_pool::{NoAvailableThread, ThreadPool}};
 
 /// Action that can be executed directly on the thread.
 #[derive(Clone, Copy, Debug)]
@@ -15,9 +15,16 @@ pub enum BuiltinAction {
 /// The closure associated with the action.
 pub struct Runnable {
     /// The closure that will run.
-    pub closure: Arc<dyn Fn(DaemonHandle) + Send + Sync>,
+    pub closure: Arc<dyn Fn(&mut DaemonHandle) + Send + Sync>,
     /// Parked threads to be used by closures.
     pub thread_pool: ThreadPool<DaemonHandle>,
+}
+impl Runnable {
+    /// Run the closure associated with the [`Runnable`] using its threadpool.
+    pub fn run(&self) -> Result<(), NoAvailableThread>{
+        let c = self.closure.clone();
+        self.thread_pool.try_spawn(move |handle| c(handle))
+    }
 }
 /// An action taken by the [`Client`].
 pub enum Action {

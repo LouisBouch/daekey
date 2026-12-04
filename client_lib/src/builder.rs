@@ -251,7 +251,7 @@ impl PendingBinding {
 /// The closure associated with the action.
 pub struct PendingRunnable {
     /// The closure that will run.
-    closure: Arc<dyn Fn(DaemonHandle) + Send + Sync>,
+    closure: Arc<dyn Fn(&mut DaemonHandle) + Send + Sync>,
     /// Max amount of threads that can be used to run the closure. `None` if user has not configured
     /// it and will be configured by the builder's default.
     max_threads: Option<usize>,
@@ -265,7 +265,7 @@ impl Debug for PendingRunnable {
     }
 }
 impl PendingRunnable {
-    pub fn new(closure: impl Fn(DaemonHandle) + Send + Sync + 'static) -> Self {
+    pub fn new(closure: impl Fn(&mut DaemonHandle) + Send + Sync + 'static) -> Self {
         PendingRunnable {
             closure: Arc::new(closure),
             max_threads: None,
@@ -337,7 +337,7 @@ impl IntoPendingAction for PendingRunnable {
 }
 impl<F> IntoPendingAction for F
 where
-    F: Fn(DaemonHandle) + Send + Sync + 'static,
+    F: Fn(&mut DaemonHandle) + Send + Sync + 'static,
 {
     fn into_pending_action(self) -> PendingAction {
         PendingRunnable::new(self).into_pending_action()
@@ -372,7 +372,7 @@ mod tests {
     fn built_bindings() {
         let mut b = BindingsBuilder::new();
         b.bind(KeyCode::KEY_A, Exact::new(Modifiers::RIGHT_SHIFT))
-            .on_press(|_| ())
+            .on_press(|_: &mut DaemonHandle| ())
             .on_release(PendingRunnable::new(|_| ()).max_threads(5));
         b.bind(KeyCode::KEY_A, AtLeast::new(Modifiers::RIGHT_SHIFT))
             .on_press(BuiltinAction::Close)

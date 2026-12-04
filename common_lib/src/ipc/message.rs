@@ -1,7 +1,7 @@
 //! Holds differents types of messages that can be sent across processes.
 
 use crate::input::{KeyCode, RelativeAxisCode, AbsoluteAxisCode, KeyState, Modifiers};
-use crate::bindings::Bindings;
+use crate::bindings::{ActionId, Bindings};
 use serde::{Deserialize, Serialize};
 
 
@@ -46,4 +46,6 @@ pub enum FromClient {
 /// A message from the daemon.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum FromDaemon {
+    /// Execute a specific action.
+    Execute(ActionId),
 }
