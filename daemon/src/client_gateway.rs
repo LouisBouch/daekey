@@ -1,7 +1,7 @@
 //! The hub of communication. Routes messages from uinpu/input to the necessary connected process.
 //! Also handles the creation of the client connections in order to keep the routing list up to date.
 
-use common_lib::format_error::print_err;
+use common_lib::format_error::{ErrorContext, print_err};
 use common_lib::ipc::channel::rx::ReceiveError;
 use common_lib::ipc::{
     channel::{rx::Rx, tx::Tx},
@@ -179,9 +179,12 @@ impl Gateway {
         match status {
             ThreadStatus::Returned(client_listener_res) => match client_listener_res {
                 Ok(_) => (),
-                Err(_) => todo!(),
+                Err(e) => print_err(&ErrorContext::new("client closed unexpectedly".into(), &e)),
             },
-            ThreadStatus::Panicked(_) => todo!(),
+            ThreadStatus::Panicked(e) => {
+                eprintln!("client '{key:?}' panicked:");
+                eprintln!("{e}");
+            }
         }
         // Clean up device from map.
         self.client_map.remove(&key);
