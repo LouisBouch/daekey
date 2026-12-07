@@ -1,10 +1,10 @@
 //! Handles listening of a connected process.
 
-use std::ops::ControlFlow;
 use std::thread::JoinHandle;
 
 use crate::{client_gateway::ClientListenerError, logical_device::router::SimulatedTx};
 
+use common_lib::format_error::{ErrorContext, print_err};
 use common_lib::ipc::channel::rx::Rx;
 use common_lib::ipc::message::FromClient;
 
@@ -43,36 +43,30 @@ impl ClientListener {
     }
     /// Launch the connection, which will start listening to the socket.
     pub fn launch(mut self) -> JoinHandle<Result<(), ClientListenerError>> {
-        std::thread::spawn(move || {
+        std::thread::spawn(move || -> Result<(), ClientListenerError> {
             let _guard = DropGuard::new(self.device_tx.clone());
             loop {
-                match self.connection_rx.recv() {
-                    // TODO: NEXT Use new receiver return values.
+                match self
+                    .connection_rx
+                    .recv()
+                    .map_err(ClientListenerError::SocketReceive)?
+                {
                     Ok(m) => {
-                        // if self.handle_message(m).is_break() {
-                        //     return Ok(());
-                        // }
+                        let exit = matches!(m, FromClient::Close);
+                        self.device_tx
+                            .send(m)
+                            .map_err(|_| ClientListenerError::SendChannel)?;
+                        if exit {
+                            break;
+                        }
                     }
                     Err(e) => {
-                        // For a regular socket, DeserializeUnexpectedEnd represents disconnect.
-                        // if e == postcard::Error::DeserializeUnexpectedEnd {
-                        //     return Err(ClientListenerError::SocketConnection);
-                        // }
-                        // let ctx =
-                        //     "failed to deserialize message from the connected process, skipping";
-                        // print_err(&ErrorContext::new(ctx.into(), &e));
+                        let ctx = "failed to serialize message from client, skipping";
+                        print_err(&ErrorContext::new(ctx.into(), &e));
                     }
                 }
             }
+            Ok(())
         })
-    }
-    /// Handles a message received from the process.
-    pub fn handle_message(&mut self, msg: FromClient) -> ControlFlow<()> {
-        match msg {
-            FromClient::SetBindings(_) => todo!(),
-            FromClient::Close => ControlFlow::Break(()),
-            FromClient::Requests(_) => todo!(),
-            FromClient::SetPause(_) => todo!(),
-        }
     }
 }

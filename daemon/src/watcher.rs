@@ -31,7 +31,7 @@ pub enum ThreadStatus<V> {
 /// Generics:
 ///
 /// * `K` - An identifier type for the threads being watched.
-/// * `V` - The return value type of the thread. Same as [`JoinHandle<V>`].
+/// * `V` - The return value type of the thread. Same `V` as [`JoinHandle<V>`].
 #[derive(Debug)]
 pub struct Watcher<K, V> {
     /// Sending side for [`ThreadExit`] messages.

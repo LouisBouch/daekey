@@ -55,6 +55,10 @@ impl<I: Id, M> Tx<I, M> {
             message,
         })
     }
+    /// Obtain the id of the sender.
+    pub fn id(&self) -> I {
+        self.id
+    }
 }
 /// Creates senders with increasing ids.
 pub struct TxMaker<I: Id, M> {
@@ -78,10 +82,6 @@ impl<I: Id, M> TxMaker<I, M> {
         };
         self.next_id = self.next_id.next();
         tx
-    }
-    /// The id that will be given to the next channel.
-    pub fn next_id(&self) -> I {
-        self.next_id
     }
 }
 

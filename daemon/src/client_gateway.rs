@@ -1,46 +1,46 @@
 //! The hub of communication. Routes messages from uinpu/input to the necessary connected process.
 //! Also handles the creation of the client connections in order to keep the routing list up to date.
 
-use crossbeam_channel::Receiver;
 use common_lib::format_error::print_err;
+use common_lib::ipc::channel::rx::ReceiveError;
 use common_lib::ipc::{
     channel::{rx::Rx, tx::Tx},
     message,
 };
+use crossbeam_channel::{Receiver, RecvError};
+use nix::libc::write;
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::Display;
 use std::os::unix::net::UnixStream;
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use crate::ipc::client_listener::ClientListener;
 use crate::logical_device::router::{SimulatedId, SimulatedTxMaker};
 use crate::watcher::{ThreadExit, ThreadStatus, Watcher};
 
+const WRITE_TIMEOUT: Duration = Duration::from_millis(50);
+
 /// The reason the [`ClientListener`] terminated its loop.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum ClientListenerError {
-    /// Socket was unexpectedly disconnected from the client.
-    SocketConnection,
-    /// The [`ClientListener`] panicked.
-    Panicked(String),
-    /// The [`ClientListener`] closed unexpectedly.
-    Unexpected,
+    /// Failed to receive message from client, receiver now unusable.
+    SocketReceive(ReceiveError),
+    /// Channel to logical device is disconnected.
+    SendChannel,
 }
 impl Display for ClientListenerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ClientListenerError::SocketConnection => {
+            ClientListenerError::SocketReceive(_) => {
                 write!(
                     f,
-                    "the client listener's socket was disconnected from the client"
+                    "failed to receive message from client, receiver is now unusable"
                 )
             }
-            ClientListenerError::Unexpected => {
-                write!(f, "unexpected client listener termination")
-            }
-            ClientListenerError::Panicked(e) => {
-                write!(f, "the client listener panicked: {e}")
+            ClientListenerError::SendChannel => {
+                write!(f, "channel to logical device is disconnected")
             }
         }
     }
@@ -48,9 +48,8 @@ impl Display for ClientListenerError {
 impl Error for ClientListenerError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            ClientListenerError::SocketConnection => None,
-            ClientListenerError::Unexpected => None,
-            ClientListenerError::Panicked(_) => None,
+            ClientListenerError::SocketReceive(receive_error) => Some(receive_error),
+            ClientListenerError::SendChannel => None,
         }
     }
 }
@@ -60,12 +59,17 @@ impl Error for ClientListenerError {
 enum ClientLaunchError {
     /// Failed to clone a socket.
     SocketClone(std::io::Error),
+    /// Failed to set the write timeout for the socket.
+    SetWriteTimeout(std::io::Error),
 }
 impl Display for ClientLaunchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ClientLaunchError::SocketClone(_) => {
                 write!(f, "failed to clone socket for client connection")
+            }
+            ClientLaunchError::SetWriteTimeout(_) => {
+                write!(f, "failed to set the write timeout for the socket")
             }
         }
     }
@@ -74,9 +78,32 @@ impl Error for ClientLaunchError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             ClientLaunchError::SocketClone(error) => Some(error),
+            ClientLaunchError::SetWriteTimeout(error) => Some(error),
         }
     }
 }
+
+/// Fatal error during excution of the gatway.
+#[derive(Debug)]
+pub enum GatewayError {
+    /// Failed to read from logical device, it is closed.
+    ClosedLogicalDevice,
+    /// Failed to read from watcher, it is closed.
+    ClosedWatcher,
+    /// Failed to read from client connector, it is closed.
+    ClosedConnector,
+}
+impl Display for GatewayError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "shutting down gateway, ")?;
+        match self {
+            GatewayError::ClosedLogicalDevice => write!(f, "logical device has disconnected"),
+            GatewayError::ClosedWatcher => write!(f, "client watcher has disconnected"),
+            GatewayError::ClosedConnector => write!(f, "client connector has disconnected"),
+        }
+    }
+}
+impl Error for GatewayError {}
 
 /// Message received from the logical device.
 #[derive(Clone, Debug)]
@@ -84,7 +111,7 @@ pub enum FromLogicalDevice {}
 
 /// Holds necesary maps to properly pass messages along.
 pub struct Gateway {
-    /// Map listing the [`Tx`] for each active session.
+    /// Stores the [`Tx`] for each active client.
     client_map: HashMap<SimulatedId, Tx<message::FromDaemon>>,
     /// Watches threads and reports their death.
     watcher: Watcher<SimulatedId, Result<(), ClientListenerError>>,
@@ -113,20 +140,20 @@ impl Gateway {
         }
     }
     /// Launch the routing thread of the app, which mostly handles message passing.
-    pub fn launch(mut self) -> JoinHandle<()> {
-        std::thread::spawn(move || {
+    pub fn launch(mut self) -> JoinHandle<GatewayError> {
+        std::thread::spawn(move || -> GatewayError {
             loop {
                 crossbeam_channel::select_biased! {
                     recv(self.logical_device_rx) -> c_mes => {
                         match c_mes {
                             Ok(m) => self.handle_logical_device_message(m),
-                            Err(e) => panic!("unexpected device interface shutdown, closing daemon: {e}"),
+                            Err(_) => return GatewayError::ClosedLogicalDevice,
                         }
                     },
                     recv(self.watcher.rx()) -> c_mes => {
                         match c_mes {
                             Ok(m) => self.handle_client_watcher_message(m),
-                            Err(e) => panic!("unexpected client listener sender shutdown, closing daemon: {e}"),
+                            Err(_) => return GatewayError::ClosedWatcher,
                         }
                     },
                     recv(self.connector_rx) -> c_mes => {
@@ -134,7 +161,7 @@ impl Gateway {
                             Ok(m) => if let Err(e) = self.launch_new_client(m) {
                                 print_err(&e);
                             },
-                            Err(e) => panic!("unexpected connector shutdown, closing daemon: {e}"),
+                            Err(_) => return GatewayError::ClosedConnector,
                         }
                     },
                 }
@@ -161,8 +188,11 @@ impl Gateway {
     }
     /// Createa a new client connection given a socket to a client.
     fn launch_new_client(&mut self, stream: UnixStream) -> Result<(), ClientLaunchError> {
-        let id = self.simulated_tx_maker.next_id();
+        stream
+            .set_write_timeout(Some(WRITE_TIMEOUT))
+            .map_err(ClientLaunchError::SetWriteTimeout)?;
         let tx = self.simulated_tx_maker.generate_tx();
+        let id = tx.id();
         let handle = ClientListener::new(
             Rx::new(stream.try_clone().map_err(ClientLaunchError::SocketClone)?),
             tx,

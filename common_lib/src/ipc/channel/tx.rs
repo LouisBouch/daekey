@@ -82,7 +82,7 @@ impl Error for SerializeError {
     }
 }
 
-/// A connection that sends messages to a connected process.
+/// A connection that sends messages to a linked process.
 #[derive(Clone)]
 pub struct Tx<S: Serialize> {
     /// Socket connecting the processes.

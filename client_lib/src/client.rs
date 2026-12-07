@@ -84,21 +84,21 @@ impl Error for InstantiationError {
 #[derive(Debug)]
 /// Possible errors when running the [`Client`].
 pub enum RunError {
-    /// Fatal error when trying to receive a message form the daemon.
-    FatalReceive(ReceiveError),
-    /// Fatal error when trying to send a message to the daemon.
-    FatalSend(SendError),
+    /// Failed to receive message from daemon, receiver now unusable.
+    SocketReceive(ReceiveError),
+    /// Failed to send message to daemon, sender now unusable.
+    SocketSend(SendError),
 }
 impl Display for RunError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RunError::FatalReceive(_) => {
+            RunError::SocketReceive(_) => {
                 write!(
                     f,
                     "fatal error when trying to receive message from daemon, receiver is now unusable"
                 )
             }
-            RunError::FatalSend(_) => {
+            RunError::SocketSend(_) => {
                 write!(
                     f,
                     "fatal error when trying to send message to daemon, receiver is now unusable"
@@ -110,8 +110,8 @@ impl Display for RunError {
 impl Error for RunError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            RunError::FatalReceive(receive_error) => Some(receive_error),
-            RunError::FatalSend(send_error) => Some(send_error),
+            RunError::SocketReceive(receive_error) => Some(receive_error),
+            RunError::SocketSend(send_error) => Some(send_error),
         }
     }
 }
@@ -190,11 +190,11 @@ impl Client {
     /// Start the client.
     pub fn run(&mut self) -> Result<(), RunError> {
         loop {
-            match self.daemon_rx.recv().map_err(RunError::FatalReceive)? {
+            match self.daemon_rx.recv().map_err(RunError::SocketReceive)? {
                 Ok(m) => match m {
                     FromDaemon::Execute(action_id) => match self.execute_action(action_id) {
                         Ok(_) => (),
-                        Err(ExecuteActionError::Send(e)) => return Err(RunError::FatalSend(e)),
+                        Err(ExecuteActionError::Send(e)) => return Err(RunError::SocketSend(e)),
                         Err(e) => {
                             print_err(&ErrorContext::new("failed to execute action".into(), &e))
                         }
