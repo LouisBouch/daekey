@@ -4,7 +4,7 @@ use std::thread::JoinHandle;
 
 use crate::{client_gateway::ClientListenerError, logical_device::router::SimulatedTx};
 
-use common_lib::format_error::{ErrorContext, print_err};
+use common_lib::format_error::{ContextualizedError, ErrorContext, print_err};
 use common_lib::ipc::channel::rx::Rx;
 use common_lib::ipc::message::FromClient;
 
@@ -62,7 +62,7 @@ impl ClientListener {
                     }
                     Err(e) => {
                         let ctx = "failed to serialize message from client, skipping";
-                        print_err(&ErrorContext::new(ctx.into(), &e));
+                        print_err(&e.with_context(|| ctx.into()));
                     }
                 }
             }

@@ -50,15 +50,15 @@ impl Display for Thread {
 /// Error during the daemon's runtime.
 #[derive(Debug)]
 pub enum RuntimeError {
-    /// Panic during the execution of a thread.
-    Thread(ThreadError),
+    /// A thread terminated when it should not have.
+    ClosedThread(ThreadError),
     /// Error when initializing the socket server.
     SocketServer(SocketServerError),
 }
 impl Display for RuntimeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RuntimeError::Thread(_) => {
+            RuntimeError::ClosedThread(_) => {
                 write!(f, "a thread quit when it should not have")
             }
             RuntimeError::SocketServer(_) => {
@@ -73,7 +73,7 @@ impl Display for RuntimeError {
 impl Error for RuntimeError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            RuntimeError::Thread(thread_error) => Some(thread_error),
+            RuntimeError::ClosedThread(thread_error) => Some(thread_error),
             RuntimeError::SocketServer(socket_server_error) => Some(socket_server_error),
         }
     }
@@ -92,9 +92,7 @@ pub fn launch_daemon() -> RuntimeError {
     // Start socket server.
     let socket_server = match connector::create_socket_server() {
         Ok(s) => s,
-        Err(e) => {
-            return RuntimeError::SocketServer(e);
-        }
+        Err(e) => return RuntimeError::SocketServer(e),
     };
     let socket_server_handle =
         connector::listen_socket_server(socket_server, connector_to_gateway_tx);
@@ -116,7 +114,7 @@ pub fn launch_daemon() -> RuntimeError {
         simulated_tx_maker,
     )
     .launch();
-    let handles = vec![
+    let handles: Vec<(JoinHandle<()>, Thread)> = vec![
         (socket_server_handle, Thread::SocketServer),
         (logical_device_handle, Thread::LogicalDevice),
         (input_handle, Thread::Input),
@@ -141,7 +139,7 @@ pub fn launch_daemon() -> RuntimeError {
             formatted_panic: e,
         },
     };
-    RuntimeError::Thread(e)
+    RuntimeError::ClosedThread(e)
 }
 
 /// Error while running a thread.

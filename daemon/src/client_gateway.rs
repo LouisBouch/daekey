@@ -1,14 +1,13 @@
 //! The hub of communication. Routes messages from uinpu/input to the necessary connected process.
 //! Also handles the creation of the client connections in order to keep the routing list up to date.
 
-use common_lib::format_error::{ErrorContext, print_err};
+use common_lib::format_error::print_err;
 use common_lib::ipc::channel::rx::ReceiveError;
 use common_lib::ipc::{
     channel::{rx::Rx, tx::Tx},
     message,
 };
 use crossbeam_channel::{Receiver, RecvError};
-use nix::libc::write;
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::Display;
@@ -84,26 +83,14 @@ impl Error for ClientLaunchError {
 }
 
 /// Fatal error during excution of the gatway.
-#[derive(Debug)]
 pub enum GatewayError {
     /// Failed to read from logical device, it is closed.
-    ClosedLogicalDevice,
+    ClosedLogicalDevice(RecvError),
     /// Failed to read from watcher, it is closed.
-    ClosedWatcher,
+    ClosedWatcher(RecvError),
     /// Failed to read from client connector, it is closed.
-    ClosedConnector,
+    ClosedConnector(RecvError),
 }
-impl Display for GatewayError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "shutting down gateway, ")?;
-        match self {
-            GatewayError::ClosedLogicalDevice => write!(f, "logical device has disconnected"),
-            GatewayError::ClosedWatcher => write!(f, "client watcher has disconnected"),
-            GatewayError::ClosedConnector => write!(f, "client connector has disconnected"),
-        }
-    }
-}
-impl Error for GatewayError {}
 
 /// Message received from the logical device.
 #[derive(Clone, Debug)]
@@ -147,13 +134,13 @@ impl Gateway {
                     recv(self.logical_device_rx) -> c_mes => {
                         match c_mes {
                             Ok(m) => self.handle_logical_device_message(m),
-                            Err(_) => return GatewayError::ClosedLogicalDevice,
+                            Err(e) => panic!("unexpected device interface shutdown, closing daemon: {e}"),
                         }
                     },
                     recv(self.watcher.rx()) -> c_mes => {
                         match c_mes {
                             Ok(m) => self.handle_client_watcher_message(m),
-                            Err(_) => return GatewayError::ClosedWatcher,
+                            Err(e) => panic!("unexpected client listener sender shutdown, closing daemon: {e}"),
                         }
                     },
                     recv(self.connector_rx) -> c_mes => {
@@ -161,7 +148,7 @@ impl Gateway {
                             Ok(m) => if let Err(e) = self.launch_new_client(m) {
                                 print_err(&e);
                             },
-                            Err(_) => return GatewayError::ClosedConnector,
+                            Err(e) => panic!("unexpected connector shutdown, closing daemon: {e}"),
                         }
                     },
                 }
@@ -179,21 +166,16 @@ impl Gateway {
         match status {
             ThreadStatus::Returned(client_listener_res) => match client_listener_res {
                 Ok(_) => (),
-                Err(e) => print_err(&ErrorContext::new("client closed unexpectedly".into(), &e)),
+                Err(_) => todo!(),
             },
-            ThreadStatus::Panicked(e) => {
-                eprintln!("client '{key:?}' panicked:");
-                eprintln!("{e}");
-            }
+            ThreadStatus::Panicked(_) => todo!(),
         }
         // Clean up device from map.
         self.client_map.remove(&key);
     }
     /// Createa a new client connection given a socket to a client.
     fn launch_new_client(&mut self, stream: UnixStream) -> Result<(), ClientLaunchError> {
-        stream
-            .set_write_timeout(Some(WRITE_TIMEOUT))
-            .map_err(ClientLaunchError::SetWriteTimeout)?;
+        stream.set_write_timeout(Some(WRITE_TIMEOUT)).map_err(ClientLaunchError::SetWriteTimeout)?;
         let tx = self.simulated_tx_maker.generate_tx();
         let id = tx.id();
         let handle = ClientListener::new(

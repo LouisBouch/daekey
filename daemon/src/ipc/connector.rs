@@ -12,7 +12,7 @@ use std::time::Duration;
 use crossbeam_channel::Sender;
 use nix::unistd;
 
-use common_lib::format_error::{ErrorContext, print_err};
+use common_lib::format_error::{ContextualizedError, ErrorContext, print_err};
 
 /// Required permissions for the socket's parent.
 const SOCKET_PARENT_PERMISSIONS: u32 = 0o750;
@@ -164,6 +164,7 @@ pub fn listen_socket_server(
     router_tx: Sender<UnixStream>,
 ) -> JoinHandle<()> {
     std::thread::spawn(move || {
+        // TODO: Return error instead of panicking.
         loop {
             let mut subsequent_stream_err = 0;
             for stream in socket_server.incoming() {
@@ -176,8 +177,7 @@ pub fn listen_socket_server(
                     }
                     Err(e) => {
                         subsequent_stream_err += 1;
-                        let ctx = "failed to get new connection";
-                        print_err(&ErrorContext::new(ctx.into(), &e));
+                        print_err(&e.with_context(|| "failed to get new connection".into()));
                         if subsequent_stream_err >= 100 {
                             panic!("too many subsequent stream errors");
                         }

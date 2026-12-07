@@ -7,7 +7,7 @@ use crate::{
     logical_device::router::PhysicalTxMaker,
     watcher::{ThreadExit, ThreadStatus, Watcher},
 };
-use common_lib::format_error::{ErrorContext, print_err};
+use common_lib::format_error::{ContextualizedError, ErrorContext, print_err};
 
 use evdev::{BusType, Device, EventType};
 mod device_listen;
@@ -32,6 +32,7 @@ impl Input {
     /// Launch the interface which will listen to input devices and update requests
     /// from the compositor interface.
     pub fn launch(mut self) -> JoinHandle<()> {
+        // TODO: Return error isntead of panicking.
         std::thread::spawn(move || {
             crossbeam_channel::select_biased! {
                 recv(self.watcher.rx()) -> c_mes => match c_mes {
@@ -40,8 +41,7 @@ impl Input {
                             ThreadStatus::Returned(v) => match v {
                                 Ok(_) => (),
                                 Err(e) => {
-                                    let ctx= format!("device {key:?} closed");
-                                    print_err(&ErrorContext::new(ctx, &e));
+                                    print_err(&e.with_context(|| format!("device {key:?} closed")));
                                     if let DeviceError::LogicalRxClosed = e {
                                         panic!(
                                             "unexpected logical device receiver shutdown, closing input: {e}"

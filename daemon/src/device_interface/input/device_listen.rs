@@ -10,7 +10,7 @@ use nix::libc;
 use crate::logical_device::router::{FromPhysicalDevice, PhysicalTx};
 
 use common_lib::{
-    format_error::{ErrorContext, print_err},
+    format_error::{ContextualizedError, ErrorContext, print_err},
     input::KeyState,
     ipc::message::Request,
 };
@@ -122,7 +122,7 @@ impl DeviceListen {
                             return Ok(());
                         }
                         self.successive_err += 1;
-                        print_err(&ErrorContext::new("device error".into(), &e));
+                        print_err(&e.with_context(|| "failed to fetch device events".into()));
                         if self.successive_err >= MAX_SUCCESSIVE_ERRORS {
                             return Err(DeviceError::FetchEvents { last_err: e });
                         }

@@ -4,23 +4,31 @@ use std::{error::Error, fmt::Display};
 
 #[derive(Debug)]
 /// Extra textual context for an error.
-pub struct ErrorContext<'a> {
+pub struct ContextualizedError<'a> {
     context: String,
     source: &'a (dyn Error + 'static),
 }
-impl<'a> ErrorContext<'a> {
+impl<'a> ContextualizedError<'a> {
     pub fn new(context: String, source: &'a (dyn Error + 'static)) -> Self {
         Self { context, source }
     }
 }
-impl<'a> Display for ErrorContext<'a> {
+impl<'a> Display for ContextualizedError<'a> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.context)
     }
 }
-impl<'a> Error for ErrorContext<'a> {
+impl<'a> Error for ContextualizedError<'a> {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         Some(self.source)
+    }
+}
+pub trait ErrorContext {
+    fn with_context<'a>(&'a self, s: impl FnOnce() -> String) -> ContextualizedError<'a>;
+}
+impl<T: Error + 'static> ErrorContext for T {
+    fn with_context<'a>(&'a self, s: impl FnOnce() -> String) -> ContextualizedError<'a> {
+        ContextualizedError::new(s(), self)
     }
 }
 /// Handle the formatting and printing of an error.

@@ -1,12 +1,39 @@
 //! Handles the link to the app's API.
 
-use std::{
-    ops::Deref,
-    sync::{Arc, Mutex},
+use std::{error::Error, fmt::Display};
+
+use common_lib::ipc::{channel::tx::Tx, message::FromClient};
+use common_lib::{
+    format_error::{ErrorContext, print_err},
+    ipc::channel::tx::{SendError, SerializeError},
 };
 
-use common_lib::format_error::{ErrorContext, print_err};
-use common_lib::ipc::{message::FromClient, channel::tx::Tx};
+/// Error when executing a request to the daemon.
+#[derive(Debug)]
+pub enum RequestError {
+    /// Failed to serialzie the message to send.
+    Serialize(SerializeError),
+    /// Failed to send the message.
+    Send(SendError),
+}
+impl Display for RequestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RequestError::Serialize(_) => {
+                write!(f, "could not serialize message before sending")
+            }
+            RequestError::Send(_) => write!(f, "failed to send request to the daemon"),
+        }
+    }
+}
+impl Error for RequestError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            RequestError::Serialize(serialize_error) => Some(serialize_error),
+            RequestError::Send(send_error) => Some(send_error),
+        }
+    }
+}
 
 /// Used as an API for the app's functionalities.
 pub struct DaemonHandle {
@@ -22,45 +49,8 @@ impl DaemonHandle {
     /// Closes the connection with the daemon.
     pub fn exit(&mut self) {
         if let Err(e) = self.daemon_connection.send(&FromClient::Close) {
-            let ctx = "failed to request disconnection";
-            print_err(&ErrorContext::new(ctx.into(), &e));
+            print_err(&e.with_context(|| "failed to request disconnection".into()));
         }
     }
     //TODO: Implement api functions
-}
-/// Wraps a [`DaemonHandle`] and add dropping logic.
-pub(crate) struct HandleWrapper {
-    /// The wrapped [`DaemonHandle`].
-    handle: Option<DaemonHandle>,
-    /// The list to return the [`DaemonHandle`] to once the wrapper is dropped.
-    return_pile: Arc<Mutex<Vec<DaemonHandle>>>,
-}
-impl HandleWrapper {
-    pub fn new(handle: DaemonHandle, return_pile: Arc<Mutex<Vec<DaemonHandle>>>) -> Self {
-        HandleWrapper {
-            handle: Some(handle),
-            return_pile,
-        }
-    }
-}
-impl Deref for HandleWrapper {
-    type Target = DaemonHandle;
-
-    fn deref(&self) -> &Self::Target {
-        self.handle
-            .as_ref()
-            .expect("the handle should not be removed until the wrapper is dropped")
-    }
-}
-impl Drop for HandleWrapper {
-    fn drop(&mut self) {
-        let handle = self
-            .handle
-            .take()
-            .expect("the handle should have been initialized and never taken");
-        self.return_pile
-            .lock()
-            .expect("previous lock should not have panicked")
-            .push(handle);
-    }
 }

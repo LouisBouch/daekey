@@ -1,12 +1,6 @@
 //! The stateful client that holds mappings and handles the connection to the daemon.
 
-use std::{
-    collections::HashMap,
-    error::Error,
-    fmt::{Display, write},
-    io,
-    sync::{Arc, Mutex},
-};
+use std::{error::Error, fmt::Display, io};
 
 use common_lib::{
     bindings::ActionId,
@@ -26,7 +20,7 @@ use crate::{
     daemon_handle::DaemonHandle,
 };
 use crate::{
-    builder::{BindingsBuildError, BindingsBuilder, PreparedBindings},
+    builder::{PreparedBindings},
     thread_pool::ThreadPoolBuildError,
 };
 
@@ -195,14 +189,12 @@ impl Client {
                     FromDaemon::Execute(action_id) => match self.execute_action(action_id) {
                         Ok(_) => (),
                         Err(ExecuteActionError::Send(e)) => return Err(RunError::SocketSend(e)),
-                        Err(e) => {
-                            print_err(&ErrorContext::new("failed to execute action".into(), &e))
-                        }
+                        Err(e) => print_err(&e.with_context(|| "failed to execute action".into())),
                     },
                 },
                 Err(e) => {
                     let ctx = "failed to serialize message from daemon, skipping";
-                    print_err(&ErrorContext::new(ctx.into(), &e));
+                    print_err(&e.with_context(|| ctx.into()));
                 }
             }
         }

@@ -6,6 +6,7 @@ use crate::{daemon_handle::DaemonHandle, thread_pool::{NoAvailableThread, Thread
 
 /// Action that can be executed directly on the thread.
 #[derive(Clone, Copy, Debug)]
+// TODO: Reexport for use by user.
 pub enum BuiltinAction {
     /// If `true`, pauses the bindings.
     SetPause(bool),
@@ -15,6 +16,7 @@ pub enum BuiltinAction {
 /// The closure associated with the action.
 pub struct Runnable {
     /// The closure that will run.
+    // TODO: Find elegant way to handle DaemonHandle error. Maybe return type?
     pub closure: Arc<dyn Fn(&mut DaemonHandle) + Send + Sync>,
     /// Parked threads to be used by closures.
     pub thread_pool: ThreadPool<DaemonHandle>,
