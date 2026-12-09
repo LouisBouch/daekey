@@ -114,7 +114,7 @@ pub fn launch_daemon() -> RuntimeError {
         simulated_tx_maker,
     )
     .launch();
-    let handles: Vec<(JoinHandle<()>, Thread)> = vec![
+    let handles: Vec<(JoinHandle<Box<dyn Error + Send>>, Thread)> = vec![
         (socket_server_handle, Thread::SocketServer),
         (logical_device_handle, Thread::LogicalDevice),
         (input_handle, Thread::Input),
@@ -132,8 +132,9 @@ pub fn launch_daemon() -> RuntimeError {
         .rx()
         .recv()
         .expect("watcher should be alive until the end of the scope");
+    // TODO: Only first error is shown, find a way to get all errors in case one caused the other.
     let e = match status {
-        ThreadStatus::Returned(_) => ThreadError::UnexpectedExit { thread },
+        ThreadStatus::Returned(e) => ThreadError::UnexpectedExit { thread, error: e },
         ThreadStatus::Panicked(e) => ThreadError::Panic {
             thread,
             formatted_panic: e,
@@ -151,7 +152,10 @@ pub enum ThreadError {
         formatted_panic: String,
     },
     /// The thread exited unexpectedly. (This should be impossible, the thread loop only exits on panics)
-    UnexpectedExit { thread: Thread },
+    UnexpectedExit {
+        thread: Thread,
+        error: Box<dyn Error>,
+    },
 }
 impl Display for ThreadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -162,10 +166,20 @@ impl Display for ThreadError {
             } => {
                 write!(f, "{thread} panicked: {formatted_panic}")
             }
-            ThreadError::UnexpectedExit { thread } => {
+            ThreadError::UnexpectedExit { thread, error:_ } => {
                 write!(f, "{thread} exited unexpectedly")
             }
         }
     }
 }
-impl Error for ThreadError {}
+impl Error for ThreadError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            ThreadError::Panic {
+                thread: _,
+                formatted_panic: _,
+            } => None,
+            ThreadError::UnexpectedExit { thread: _, error } => Some(error.as_ref()),
+        }
+    }
+}

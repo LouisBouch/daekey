@@ -1,12 +1,13 @@
 use std::{
     collections::{HashMap, HashSet},
+    error::Error,
     hash::Hash,
     thread::JoinHandle,
 };
 
 use common_lib::{
     bindings::{ActionId, BindingPolicy, Bindings},
-    input::{KeyCode, Modifiers},
+    input::KeyCode,
 };
 use crossbeam_channel::{Receiver, SendError, Sender};
 
@@ -129,7 +130,7 @@ struct OnRelease {
 /// Contents needed for the logical device runner to track and communicate with the logical device.
 pub struct LogicalDeviceHandle {
     /// Handle for the running thread of the logical device.
-    pub handle: JoinHandle<()>,
+    pub handle: JoinHandle<Box<dyn Error + Send>>,
     /// A [`TxMaker`] for simulated devices.
     pub simulated_tx_maker: SimulatedTxMaker,
     /// A [`TxMaker`] for physical devices.

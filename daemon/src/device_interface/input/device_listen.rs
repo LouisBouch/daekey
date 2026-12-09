@@ -10,7 +10,7 @@ use nix::libc;
 use crate::logical_device::router::{FromPhysicalDevice, PhysicalTx};
 
 use common_lib::{
-    format_error::{ContextualizedError, ErrorContext, print_err},
+    format_error::{ErrorContext, print_err},
     input::KeyState,
     ipc::message::Request,
 };

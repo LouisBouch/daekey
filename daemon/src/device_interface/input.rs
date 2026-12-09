@@ -1,18 +1,33 @@
 //! Defines how the daemon will receive inputs from the compositor.
 
-use std::{collections::HashSet, path::PathBuf, thread::JoinHandle};
+use std::{collections::HashSet, error::Error, fmt::Display, path::PathBuf, thread::JoinHandle};
 
 use crate::{
     device_interface::input::device_listen::{DeviceError, DeviceListen},
     logical_device::router::PhysicalTxMaker,
     watcher::{ThreadExit, ThreadStatus, Watcher},
 };
-use common_lib::format_error::{ContextualizedError, ErrorContext, print_err};
+use common_lib::format_error::{ErrorContext, print_err};
 
 use evdev::{BusType, Device, EventType};
 mod device_listen;
 
+/// Fatal error during execution of the input thread.
+#[derive(Debug)]
+pub enum InputError {
+    /// Lost connection to the logical device.
+    ClosedLogicalDevice,
+}
+impl Display for InputError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            InputError::ClosedLogicalDevice => write!(f, "logical device has disconnected"),
+        }
+    }
+}
+impl Error for InputError {}
 /// Holds necessary values to interface with input devices and talk back to the [`Router`].
+// TODO: Eventually, add receiver from the compositor interface to allow `update_listened` requests.
 pub struct Input {
     /// Used to create physical senders to the logical device.
     physical_tx_maker: PhysicalTxMaker,
@@ -31,21 +46,21 @@ impl Input {
     }
     /// Launch the interface which will listen to input devices and update requests
     /// from the compositor interface.
-    pub fn launch(mut self) -> JoinHandle<()> {
-        // TODO: Return error isntead of panicking.
-        std::thread::spawn(move || {
-            crossbeam_channel::select_biased! {
-                recv(self.watcher.rx()) -> c_mes => match c_mes {
-                    Ok(ThreadExit { key, status }) => {
+    pub fn launch(mut self) -> JoinHandle<Box<dyn Error + Send>> {
+        std::thread::spawn(move || -> Box<dyn Error + Send> {
+            loop {
+                crossbeam_channel::select_biased! {
+                    recv(self.watcher.rx()) -> c_mes =>  {
+                        let ThreadExit { key, status } = c_mes.expect(
+                            "watcher's receiver should not be closed because it owns the sender"
+                        );
                         match status {
                             ThreadStatus::Returned(v) => match v {
                                 Ok(_) => (),
                                 Err(e) => {
                                     print_err(&e.with_context(|| format!("device {key:?} closed")));
                                     if let DeviceError::LogicalRxClosed = e {
-                                        panic!(
-                                            "unexpected logical device receiver shutdown, closing input: {e}"
-                                        );
+                                        return Box::new(InputError::ClosedLogicalDevice);
                                     }
                                 },
                             },
@@ -56,8 +71,7 @@ impl Input {
                         }
                         self.devices.remove(&key);
                         self.update_listened();
-                    },
-                    Err(e) => panic!("unexpected watcher shutdown, closing input: {e}"),
+                    }
                 }
             }
         })

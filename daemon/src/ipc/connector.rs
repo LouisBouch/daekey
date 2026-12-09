@@ -101,6 +101,31 @@ impl Error for SocketServerError {
         }
     }
 }
+/// Fatal error while executing the connector thread.
+#[derive(Debug)]
+pub enum ConnectorError {
+    /// The thread receiving the unix socket has closed.
+    ClosedSocketReceiver,
+    /// Too many consecutive stream errors.
+    ConsecutiveStreamErrors(std::io::Error),
+}
+impl Display for ConnectorError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConnectorError::ClosedSocketReceiver => {
+                write!(
+                    f,
+                    "the thread receiving the socket connection has disconnected"
+                )
+            }
+            ConnectorError::ConsecutiveStreamErrors(error) => write!(
+                f,
+                "too many consecutive stream errors in a row, the last one was: {error}"
+            ),
+        }
+    }
+}
+impl Error for ConnectorError {}
 
 /// Create the socket server other processes will use to connect to this daemon.
 pub fn create_socket_server() -> Result<UnixListener, SocketServerError> {
@@ -162,24 +187,24 @@ pub fn create_socket_server() -> Result<UnixListener, SocketServerError> {
 pub fn listen_socket_server(
     socket_server: UnixListener,
     router_tx: Sender<UnixStream>,
-) -> JoinHandle<()> {
-    std::thread::spawn(move || {
+) -> JoinHandle<Box<dyn Error + Send>> {
+    std::thread::spawn(move || -> Box<dyn Error + Send> {
         // TODO: Return error instead of panicking.
         loop {
-            let mut subsequent_stream_err = 0;
+            let mut consecutive_stream_err = 0;
             for stream in socket_server.incoming() {
                 match stream {
                     Ok(stream) => {
-                        subsequent_stream_err = 0;
-                        router_tx
-                            .send(stream)
-                            .expect("other end of channel should be open");
+                        consecutive_stream_err = 0;
+                        if router_tx.send(stream).is_err() {
+                            return Box::new(ConnectorError::ClosedSocketReceiver);
+                        }
                     }
                     Err(e) => {
-                        subsequent_stream_err += 1;
+                        consecutive_stream_err += 1;
                         print_err(&e.with_context(|| "failed to get new connection".into()));
-                        if subsequent_stream_err >= 100 {
-                            panic!("too many subsequent stream errors");
+                        if consecutive_stream_err >= 100 {
+                            return Box::new(ConnectorError::ConsecutiveStreamErrors(e));
                         }
                         // Sleep to prevent fast error loop.
                         thread::sleep(Duration::from_millis(50));

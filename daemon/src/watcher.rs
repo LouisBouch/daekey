@@ -40,8 +40,7 @@ pub struct Watcher<K, V> {
     rx: Receiver<ThreadExit<K, V>>,
 }
 impl<K: Send + 'static, V: Send + 'static> Watcher<K, V> {
-    /// Create a new watcher and return with it
-    /// the channel on which notifications will be sent.
+    /// Create a new watcher.
     pub fn new() -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
         Self { tx, rx }
@@ -49,15 +48,12 @@ impl<K: Send + 'static, V: Send + 'static> Watcher<K, V> {
     /// Watch for a thread's termination through its [`JoinHandle`].
     pub fn watch_thread(&self, key: K, handle: JoinHandle<V>) {
         let tx = self.tx.clone();
-        let _ = thread::spawn(move || match handle.join() {
-            Ok(v) => tx.send(ThreadExit {
-                key,
-                status: ThreadStatus::Returned(v),
-            }),
-            Err(e) => tx.send(ThreadExit {
-                key,
-                status: ThreadStatus::Panicked(format_panic(e.as_ref())),
-            }),
+        let _ = thread::spawn(move || {
+            let status = match handle.join() {
+                Ok(v) => ThreadStatus::Returned(v),
+                Err(e) => ThreadStatus::Panicked(format_panic(e.as_ref())),
+            };
+            let _ = tx.send(ThreadExit { key, status });
         });
     }
     /// Exposes the [`Watcher`]'s receiver.
