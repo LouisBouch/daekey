@@ -46,8 +46,8 @@ impl Input {
     }
     /// Launch the interface which will listen to input devices and update requests
     /// from the compositor interface.
-    pub fn launch(mut self) -> JoinHandle<Box<dyn Error + Send>> {
-        std::thread::spawn(move || -> Box<dyn Error + Send> {
+    pub fn launch(mut self) -> JoinHandle<InputError> {
+        std::thread::spawn(move || -> InputError {
             loop {
                 crossbeam_channel::select_biased! {
                     recv(self.watcher.rx()) -> c_mes =>  {
@@ -60,7 +60,7 @@ impl Input {
                                 Err(e) => {
                                     print_err(&e.with_context(|| format!("device {key:?} closed")));
                                     if let DeviceError::LogicalRxClosed = e {
-                                        return Box::new(InputError::ClosedLogicalDevice);
+                                        return InputError::ClosedLogicalDevice;
                                     }
                                 },
                             },

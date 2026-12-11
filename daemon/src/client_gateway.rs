@@ -136,14 +136,14 @@ impl Gateway {
         }
     }
     /// Launch the routing thread of the app, which mostly handles message passing.
-    pub fn launch(mut self) -> JoinHandle<Box<dyn Error + Send>> {
-        std::thread::spawn(move || -> Box<dyn Error + Send> {
+    pub fn launch(mut self) -> JoinHandle<GatewayError> {
+        std::thread::spawn(move || -> GatewayError {
             loop {
                 crossbeam_channel::select_biased! {
                     recv(self.logical_device_rx) -> c_mes => {
                         match c_mes {
                             Ok(m) => self.handle_logical_device_message(m),
-                            Err(_) => return Box::new(GatewayError::ClosedLogicalDevice),
+                            Err(_) => return GatewayError::ClosedLogicalDevice,
                         }
                     },
                     recv(self.watcher.rx()) -> c_mes => {
@@ -157,7 +157,7 @@ impl Gateway {
                             Ok(m) => if let Err(e) = self.launch_new_client(m) {
                                 print_err(&e);
                             },
-                            Err(_) => return Box::new(GatewayError::ClosedConnector),
+                            Err(_) => return GatewayError::ClosedConnector,
                         }
                     },
                 }

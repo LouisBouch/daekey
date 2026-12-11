@@ -1,8 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
-    error::Error,
-    hash::Hash,
-    thread::JoinHandle,
+    collections::{HashMap, HashSet}, error::Error, fmt::Display, hash::Hash, thread::JoinHandle
 };
 
 use common_lib::{
@@ -127,10 +124,22 @@ struct OnRelease {
     actions: HashMap<SimulatedId, Vec<ActionId>>,
 }
 
+/// Error while running the logical device.
+#[derive(Debug)]
+pub enum LogicalDeviceError {
+}
+impl Display for LogicalDeviceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        todo!()
+    }
+}
+impl Error for LogicalDeviceError {
+}
+
 /// Contents needed for the logical device runner to track and communicate with the logical device.
 pub struct LogicalDeviceHandle {
     /// Handle for the running thread of the logical device.
-    pub handle: JoinHandle<Box<dyn Error + Send>>,
+    pub handle: JoinHandle<LogicalDeviceError>,
     /// A [`TxMaker`] for simulated devices.
     pub simulated_tx_maker: SimulatedTxMaker,
     /// A [`TxMaker`] for physical devices.

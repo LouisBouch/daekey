@@ -10,10 +10,13 @@ use std::{
 use crossbeam_channel::Receiver;
 
 use crate::{
-    client_gateway::Gateway,
-    device_interface::{input::Input, uinput::UInput},
-    ipc::connector::{self, SocketServerError},
-    logical_device::router::{LogicalDevice, LogicalDeviceHandle},
+    client_gateway::{Gateway, GatewayError},
+    device_interface::{
+        input::{Input, InputError},
+        uinput::UInput,
+    },
+    ipc::connector::{self, ConnectorError, SocketServerError},
+    logical_device::router::{LogicalDevice, LogicalDeviceError, LogicalDeviceHandle},
     watcher::{ThreadExit, ThreadStatus, Watcher},
 };
 
@@ -114,33 +117,73 @@ pub fn launch_daemon() -> RuntimeError {
         simulated_tx_maker,
     )
     .launch();
-    let handles: Vec<(JoinHandle<Box<dyn Error + Send>>, Thread)> = vec![
-        (socket_server_handle, Thread::SocketServer),
-        (logical_device_handle, Thread::LogicalDevice),
-        (input_handle, Thread::Input),
-        (gateway_handle, Thread::ClientGateway),
-    ];
     // Wait for a thread to exit. If it does, error out, the threads should run forever.
-    let watcher = Watcher::new();
-    for (handle, thread) in handles {
-        watcher.watch_thread(thread, handle);
-    }
-    let ThreadExit {
-        key: thread,
-        status,
-    } = watcher
-        .rx()
-        .recv()
-        .expect("watcher should be alive until the end of the scope");
-    // TODO: Only first error is shown, find a way to get all errors in case one caused the other.
-    let e = match status {
-        ThreadStatus::Returned(e) => ThreadError::UnexpectedExit { thread, error: e },
-        ThreadStatus::Panicked(e) => ThreadError::Panic {
-            thread,
-            formatted_panic: e,
-        },
+    let watcher: Watcher<Thread, ExitError> = Watcher::new();
+    watcher.watch_thread_into(Thread::SocketServer, socket_server_handle);
+    watcher.watch_thread_into(Thread::LogicalDevice, logical_device_handle);
+    watcher.watch_thread_into(Thread::Input, input_handle);
+    watcher.watch_thread_into(Thread::ClientGateway, gateway_handle);
+
+    // Wait until a fatal error from a thread occur that is not caused by the death of another core
+    // thread.
+    let e = loop {
+        let ThreadExit {
+            key: thread,
+            status,
+        } = watcher
+            .rx()
+            .recv()
+            .expect("watcher should be alive until the end of the scope");
+        match status {
+            ThreadStatus::Returned(ExitError::PeerCoreThreadDied) => continue,
+            ThreadStatus::Returned(ExitError::Execution(error)) => {
+                break ThreadError::UnexpectedExit { thread, error };
+            }
+            ThreadStatus::Panicked(formatted_panic) => {
+                break ThreadError::Panic {
+                    thread,
+                    formatted_panic,
+                };
+            }
+        }
     };
     RuntimeError::ClosedThread(e)
+}
+
+/// What type of error the thread encountered.
+enum ExitError {
+    /// The death of another thread from the core caused the error.
+    PeerCoreThreadDied,
+    /// An error that was not caused by the death of another core thread occured while running the thread.
+    Execution(Box<dyn Error + Send + 'static>),
+}
+impl From<ConnectorError> for ExitError {
+    fn from(value: ConnectorError) -> Self {
+        match value {
+            e @ ConnectorError::ClosedSocketReceiver => ExitError::Execution(Box::new(e)),
+            e @ ConnectorError::ConsecutiveStreamErrors(_) => ExitError::Execution(Box::new(e)),
+        }
+    }
+}
+impl From<LogicalDeviceError> for ExitError {
+    fn from(value: LogicalDeviceError) -> Self {
+        match value {}
+    }
+}
+impl From<InputError> for ExitError {
+    fn from(value: InputError) -> Self {
+        match value{
+            InputError::ClosedLogicalDevice => ExitError::PeerCoreThreadDied,
+        }
+    }
+}
+impl From<GatewayError> for ExitError {
+    fn from(value: GatewayError) -> Self {
+        match value {
+            GatewayError::ClosedLogicalDevice => ExitError::PeerCoreThreadDied,
+            GatewayError::ClosedConnector => ExitError::PeerCoreThreadDied,
+        }
+    }
 }
 
 /// Error while running a thread.
@@ -166,7 +209,7 @@ impl Display for ThreadError {
             } => {
                 write!(f, "{thread} panicked: {formatted_panic}")
             }
-            ThreadError::UnexpectedExit { thread, error:_ } => {
+            ThreadError::UnexpectedExit { thread, error: _ } => {
                 write!(f, "{thread} exited unexpectedly")
             }
         }

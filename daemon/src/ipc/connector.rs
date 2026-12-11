@@ -187,8 +187,8 @@ pub fn create_socket_server() -> Result<UnixListener, SocketServerError> {
 pub fn listen_socket_server(
     socket_server: UnixListener,
     router_tx: Sender<UnixStream>,
-) -> JoinHandle<Box<dyn Error + Send>> {
-    std::thread::spawn(move || -> Box<dyn Error + Send> {
+) -> JoinHandle<ConnectorError> {
+    std::thread::spawn(move || -> ConnectorError {
         // TODO: Return error instead of panicking.
         loop {
             let mut consecutive_stream_err = 0;
@@ -197,14 +197,14 @@ pub fn listen_socket_server(
                     Ok(stream) => {
                         consecutive_stream_err = 0;
                         if router_tx.send(stream).is_err() {
-                            return Box::new(ConnectorError::ClosedSocketReceiver);
+                            return ConnectorError::ClosedSocketReceiver;
                         }
                     }
                     Err(e) => {
                         consecutive_stream_err += 1;
                         print_err(&e.with_context(|| "failed to get new connection".into()));
                         if consecutive_stream_err >= 100 {
-                            return Box::new(ConnectorError::ConsecutiveStreamErrors(e));
+                            return ConnectorError::ConsecutiveStreamErrors(e);
                         }
                         // Sleep to prevent fast error loop.
                         thread::sleep(Duration::from_millis(50));

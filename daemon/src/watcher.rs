@@ -22,7 +22,7 @@ pub enum ThreadStatus<V> {
     /// `V` Come from the return value of [`JoinHandle<V>`].
     Returned(V),
     /// The thread panicked.
-    /// The `String` is the attempted foramtting of the panic message.
+    /// The `String` is the attempted formatting of the panic message.
     Panicked(String),
 }
 
@@ -57,7 +57,7 @@ impl<K: Send + 'static, V: Send + 'static> Watcher<K, V> {
     }
     /// Watch for a thread's termination through its [`JoinHandle`].
     /// Also allow the initial return value to be something else than `V`, which requires
-    /// conversion and is done through a defined closure.
+    /// conversion and is done through a closure.
     pub fn watch_thread_with<T, F>(&self, key: K, handle: JoinHandle<T>, f: F)
     where
         T: Send + 'static,
