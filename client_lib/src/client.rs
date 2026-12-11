@@ -19,10 +19,7 @@ use crate::{
     connection::{ConnectionError, socket_from_daemon},
     daemon_handle::DaemonHandle,
 };
-use crate::{
-    builder::{PreparedBindings},
-    thread_pool::ThreadPoolBuildError,
-};
+use crate::{builder::PreparedBindings, thread_pool::ThreadPoolBuildError};
 
 #[derive(Debug)]
 /// Possible errors when instantiating a new [`Client`].

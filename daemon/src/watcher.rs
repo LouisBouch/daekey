@@ -47,10 +47,26 @@ impl<K: Send + 'static, V: Send + 'static> Watcher<K, V> {
     }
     /// Watch for a thread's termination through its [`JoinHandle`].
     pub fn watch_thread(&self, key: K, handle: JoinHandle<V>) {
+        self.watch_thread_with(key, handle, |v| v)
+    }
+    /// Watch for a thread's termination through its [`JoinHandle`].
+    /// Also allow the initial return value to be something else than `V`, which requires
+    /// conversion and is done through an `Into` trait.
+    pub fn watch_thread_into<T: Into<V> + Send + 'static>(&self, key: K, handle: JoinHandle<T>) {
+        self.watch_thread_with(key, handle, |t| t.into())
+    }
+    /// Watch for a thread's termination through its [`JoinHandle`].
+    /// Also allow the initial return value to be something else than `V`, which requires
+    /// conversion and is done through a defined closure.
+    pub fn watch_thread_with<T, F>(&self, key: K, handle: JoinHandle<T>, f: F)
+    where
+        T: Send + 'static,
+        F: FnOnce(T) -> V + Send + 'static,
+    {
         let tx = self.tx.clone();
         let _ = thread::spawn(move || {
             let status = match handle.join() {
-                Ok(v) => ThreadStatus::Returned(v),
+                Ok(t) => ThreadStatus::Returned(f(t)),
                 Err(e) => ThreadStatus::Panicked(format_panic(e.as_ref())),
             };
             let _ = tx.send(ThreadExit { key, status });
