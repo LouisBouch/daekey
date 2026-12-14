@@ -138,7 +138,7 @@ impl Bindings {
         map
     }
 }
-//TODO: Maybe make moudle from ModifierMap<T> with its content (not Edges cause its not its content
+//TODO: Maybe make module from ModifierMap<T> with its content (not Edges cause its not its content
 //before someone sets T to be Edges)
 
 #[derive(Debug, Copy, Clone)]

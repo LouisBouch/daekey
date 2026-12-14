@@ -1,9 +1,5 @@
 use common_lib::format_error::print_err;
-use std::{
-    error::Error,
-    fmt::{Display, write},
-    process::ExitCode,
-};
+use std::{error::Error, fmt::Display, process::ExitCode};
 
 use crate::{core::RuntimeError, fd_transfer::FdTransferError};
 

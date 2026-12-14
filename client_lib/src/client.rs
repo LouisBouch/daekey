@@ -159,6 +159,9 @@ impl Client {
                 .map_err(InstantiationError::SocketCloning)?,
         );
 
+        // TODO: Request daemon capabilities now and make the DaemonHandle right away. Use the
+        // handle to request new bindings and make DaemonHandle cloneable. In other words, clone
+        // handle with capabilities instead of making handle with cloned daemon_tx.
         let mut daemon_tx = Tx::new(daemon_socket);
         let ctx_maker = || DaemonHandle::new(daemon_tx.clone());
 

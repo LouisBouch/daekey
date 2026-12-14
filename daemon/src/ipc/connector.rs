@@ -189,7 +189,6 @@ pub fn listen_socket_server(
     router_tx: Sender<UnixStream>,
 ) -> JoinHandle<ConnectorError> {
     std::thread::spawn(move || -> ConnectorError {
-        // TODO: Return error instead of panicking.
         loop {
             let mut consecutive_stream_err = 0;
             for stream in socket_server.incoming() {
