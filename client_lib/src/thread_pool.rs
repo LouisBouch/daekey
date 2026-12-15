@@ -105,7 +105,8 @@ impl<T: Send + 'static> ThreadPool<T> {
                 // 'e' is the payload of the job's panic.
                 if let Err(e2) = catch_unwind(AssertUnwindSafe(|| drop(e))) {
                     // 'e2' is the payload of the panic from the drop implementation of 'e'.
-                    // At that point, just leak it, a drop shouldn't panic.
+                    // At that point, just leak it, a drop is not supposed to panic.
+                    eprintln!("could not safely drop the closure's drop payload, leaking it");
                     std::mem::forget(e2);
                 }
             }

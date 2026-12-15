@@ -2,6 +2,7 @@
 
 use std::thread::JoinHandle;
 
+use crate::logical_device::router::FromSimulatedDevice;
 use crate::{client_gateway::ClientListenerError, logical_device::router::SimulatedTx};
 
 use common_lib::format_error::{ContextualizedError, ErrorContext, print_err};
@@ -22,19 +23,21 @@ impl Drop for DropGuard {
     /// Make sure the logical device knows the device closed so that it can
     /// drop values it stored about it.
     fn drop(&mut self) {
-        let _ = self.device_tx.send(FromClient::Close);
+        let _ = self.device_tx.send(FromSimulatedDevice::Close);
     }
 }
 
-/// Info and logic about the receiving side of a connection with a process.
-pub struct ClientListener {
+/// Info and logic about the connection with a process.
+// TODO: own a TX to the client as well and accept messages from the gateway to route to the client.
+// Also, hold an interface to the compositor and use it to make requests and get capabilities.
+pub struct ClientLink {
     /// Receives messages from the client through a [`Rx`].
     connection_rx: Rx<FromClient>,
     /// Channel to transmit to the logical device.
     device_tx: SimulatedTx,
 }
 
-impl ClientListener {
+impl ClientLink {
     pub fn new(connection_rx: Rx<FromClient>, device_tx: SimulatedTx) -> Self {
         Self {
             connection_rx,
@@ -53,9 +56,27 @@ impl ClientListener {
                 {
                     Ok(m) => {
                         let exit = matches!(m, FromClient::Close);
-                        self.device_tx
-                            .send(m)
-                            .map_err(|_| ClientListenerError::SendChannel)?;
+                        match m {
+                            FromClient::Query { id, query } => todo!(),
+                            FromClient::Requests(requests) => self
+                                .device_tx
+                                .send(FromSimulatedDevice::Request(requests))
+                                .map_err(|_| ClientListenerError::LogicalDeviceChannel)?,
+
+                            FromClient::SetPause(paused) => self
+                                .device_tx
+                                .send(FromSimulatedDevice::SetPause(paused))
+                                .map_err(|_| ClientListenerError::LogicalDeviceChannel)?,
+
+                            FromClient::SetBindings(bindings) => self
+                                .device_tx
+                                .send(FromSimulatedDevice::SetBindings(bindings))
+                                .map_err(|_| ClientListenerError::LogicalDeviceChannel)?,
+                            FromClient::Close => self
+                                .device_tx
+                                .send(FromSimulatedDevice::Close)
+                                .map_err(|_| ClientListenerError::LogicalDeviceChannel)?,
+                        }
                         if exit {
                             break;
                         }

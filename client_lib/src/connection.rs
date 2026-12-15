@@ -5,7 +5,7 @@ use std::{
     fmt::Display,
     io::IoSliceMut,
     os::{
-        fd::{AsFd, AsRawFd, FromRawFd, IntoRawFd, OwnedFd},
+        fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::net::UnixStream,
     },
     process::{Command, Stdio},

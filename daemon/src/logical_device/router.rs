@@ -1,5 +1,9 @@
 use std::{
-    collections::{HashMap, HashSet}, error::Error, fmt::Display, hash::Hash, thread::JoinHandle
+    collections::{HashMap, HashSet},
+    error::Error,
+    fmt::Display,
+    hash::Hash,
+    thread::JoinHandle,
 };
 
 use common_lib::{
@@ -10,7 +14,7 @@ use crossbeam_channel::{Receiver, SendError, Sender};
 
 use crate::{client_gateway::FromLogicalDevice, device_interface::uinput::UInput};
 
-use common_lib::ipc::message::{FromClient, Request};
+use common_lib::ipc::message::Request;
 
 /// A message to the logical device from a physical one.
 #[derive(Clone, Debug)]
@@ -21,6 +25,18 @@ pub enum FromPhysicalDevice {
     Close,
     /// Resync a device by setting the currently held keys for the device.
     Sync(HashSet<KeyCode>),
+}
+/// Message from a simulated device.
+#[derive(Clone, Debug)]
+pub enum FromSimulatedDevice {
+    /// Request actions from the logical device.
+    Request(Vec<Request>),
+    /// Set bindings for the client.
+    SetBindings(Bindings),
+    /// If `true`, it essentially unbinds every key.
+    SetPause(bool),
+    /// Close the connection.
+    Close,
 }
 
 pub trait Id: Copy + Default + Eq + PartialEq + Hash {
@@ -93,11 +109,11 @@ impl Id for SimulatedId {
     }
 }
 /// Wraps a message for the logical device with the incoming simulated device's [`SimulatedId`].
-pub type WrappedSimulatedMessage = WrappedMessage<SimulatedId, FromClient>;
+pub type WrappedSimulatedMessage = WrappedMessage<SimulatedId, FromSimulatedDevice>;
 /// Sender that ensures messages are wrapped with the simulated device's [`SimulatedId`].
-pub type SimulatedTx = Tx<SimulatedId, FromClient>;
+pub type SimulatedTx = Tx<SimulatedId, FromSimulatedDevice>;
 /// Creates simulated senders to the logical device with increasing ids.
-pub type SimulatedTxMaker = TxMaker<SimulatedId, FromClient>;
+pub type SimulatedTxMaker = TxMaker<SimulatedId, FromSimulatedDevice>;
 
 /// A physical device's id. Comes from an actual physical device.
 /// A device of this type will WILL trigger bindings.
@@ -126,15 +142,13 @@ struct OnRelease {
 
 /// Error while running the logical device.
 #[derive(Debug)]
-pub enum LogicalDeviceError {
-}
+pub enum LogicalDeviceError {}
 impl Display for LogicalDeviceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         todo!()
     }
 }
-impl Error for LogicalDeviceError {
-}
+impl Error for LogicalDeviceError {}
 
 /// Contents needed for the logical device runner to track and communicate with the logical device.
 pub struct LogicalDeviceHandle {

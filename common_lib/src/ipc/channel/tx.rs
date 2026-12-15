@@ -16,13 +16,13 @@ use super::PREFIX_LEN;
 
 const DEFAULT_TX_BUFFER_SIZE: usize = 1024;
 
-/// Represents an error while trying to send a message.
+/// Error while trying to send a message over a socket.
 #[derive(Debug)]
 pub enum SendError {
     /// Failed to write to socket.
     Write(std::io::Error),
-    /// The sender is bricked and cannot send other messages.
-    Bricked,
+    /// The sender is corrupted and cannot send other messages.
+    Closed,
 }
 impl Display for SendError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -30,10 +30,10 @@ impl Display for SendError {
             SendError::Write(_) => {
                 write!(f, "failed to send message over socket")
             }
-            SendError::Bricked => {
+            SendError::Closed => {
                 write!(
                     f,
-                    "cannot send message, the sender has already encountered a fatal error"
+                    "cannot send message, the sender has already encountered a non recoverable error"
                 )
             }
         }
@@ -43,7 +43,7 @@ impl Error for SendError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             SendError::Write(error) => Some(error),
-            SendError::Bricked => None,
+            SendError::Closed => None,
         }
     }
 }
@@ -88,7 +88,7 @@ pub struct Tx<S: Serialize> {
     /// Socket connecting the processes.
     socket: Arc<Mutex<UnixStream>>,
     /// Whether the sender has encountered a fatal error.
-    bricked: bool,
+    closed: bool,
     /// Generic type has to be held somewhere.
     _t: PhantomData<S>,
     /// Used to serialize data into.
@@ -116,27 +116,29 @@ impl<S: Serialize> Tx<S> {
     ) -> Self {
         Self {
             socket: Arc::new(Mutex::new(socket)),
-            bricked: false,
+            closed: false,
             _t: PhantomData,
             buffer: Some(Vec::with_capacity(starting_buffer_capacity)),
         }
     }
     /// Send message over the socket.
     pub fn send(&mut self, msg: &S) -> Result<Result<(), SerializeError>, SendError> {
-        if self.bricked {
-            return Err(SendError::Bricked);
+        if self.closed {
+            return Err(SendError::Closed);
         }
-        self.send_inner(msg).inspect_err(|_| {
-            let _ = self
-                .socket
-                .lock()
-                .expect("mutex should lock")
-                .shutdown(std::net::Shutdown::Both);
-            self.bricked = true;
-        })
+        self.send_inner(msg)
+            .inspect_err(|_| {
+                let _ = self
+                    .socket
+                    .lock()
+                    .expect("mutex should lock")
+                    .shutdown(std::net::Shutdown::Both);
+                self.closed = true;
+            })
+            .map_err(SendError::Write)
     }
     /// Inner logic of sender.
-    fn send_inner(&mut self, msg: &S) -> Result<Result<(), SerializeError>, SendError> {
+    fn send_inner(&mut self, msg: &S) -> Result<Result<(), SerializeError>, std::io::Error> {
         let mut buf = self.buffer.take().expect("buffer should never be None");
         buf.clear();
         // Prepare length prefix that will hold a size of type [`u32`].
@@ -160,6 +162,5 @@ impl<S: Serialize> Tx<S> {
             .expect("mutex should lock")
             .write_all(buf_ref)
             .map(Ok)
-            .map_err(SendError::Write)
     }
 }

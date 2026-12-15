@@ -179,14 +179,14 @@ pub fn create_socket_server() -> Result<UnixListener, SocketServerError> {
 /// # Parameters
 ///
 /// * `socket_server` - The server listening for new connections to the daemon.
-/// * `router_tx` - The channel to send new connection sockets over.
+/// * `gateway_tx` - The channel to send new connection sockets over.
 ///
 /// # Return
 ///
 /// The handle for the thread listening for new connections.
 pub fn listen_socket_server(
     socket_server: UnixListener,
-    router_tx: Sender<UnixStream>,
+    gateway_tx: Sender<UnixStream>,
 ) -> JoinHandle<ConnectorError> {
     std::thread::spawn(move || -> ConnectorError {
         loop {
@@ -195,7 +195,7 @@ pub fn listen_socket_server(
                 match stream {
                     Ok(stream) => {
                         consecutive_stream_err = 0;
-                        if router_tx.send(stream).is_err() {
+                        if gateway_tx.send(stream).is_err() {
                             return ConnectorError::ClosedSocketReceiver;
                         }
                     }

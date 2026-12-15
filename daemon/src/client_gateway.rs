@@ -1,6 +1,7 @@
 //! The hub of communication. Routes messages from uinpu/input to the necessary connected process.
 //! Also handles the creation of the client connections in order to keep the routing list up to date.
 
+use common_lib::daemon_capability::Capability;
 use common_lib::format_error::{ErrorContext, print_err};
 use common_lib::ipc::channel::rx::ReceiveError;
 use common_lib::ipc::{
@@ -8,6 +9,7 @@ use common_lib::ipc::{
     message,
 };
 use crossbeam_channel::Receiver;
+use enumset::EnumSet;
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::Display;
@@ -15,7 +17,7 @@ use std::os::unix::net::UnixStream;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::ipc::client_listener::ClientListener;
+use crate::ipc::client_link::ClientLink;
 use crate::logical_device::router::{SimulatedId, SimulatedTxMaker};
 use crate::watcher::{ThreadExit, ThreadStatus, Watcher};
 
@@ -27,7 +29,7 @@ pub enum ClientListenerError {
     /// Failed to receive message from client, receiver now unusable.
     SocketReceive(ReceiveError),
     /// Channel to logical device is disconnected.
-    SendChannel,
+    LogicalDeviceChannel,
 }
 impl Display for ClientListenerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -38,7 +40,7 @@ impl Display for ClientListenerError {
                     "failed to receive message from client, receiver is now unusable"
                 )
             }
-            ClientListenerError::SendChannel => {
+            ClientListenerError::LogicalDeviceChannel => {
                 write!(f, "channel to logical device is disconnected")
             }
         }
@@ -48,7 +50,7 @@ impl Error for ClientListenerError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             ClientListenerError::SocketReceive(receive_error) => Some(receive_error),
-            ClientListenerError::SendChannel => None,
+            ClientListenerError::LogicalDeviceChannel => None,
         }
     }
 }
@@ -119,6 +121,9 @@ pub struct Gateway {
 
     /// Receives new connections from [`crate::ipc::connector::listen_socket_server`].
     connector_rx: Receiver<UnixStream>,
+
+    /// Capabilities of the daemon.
+    daemon_capabilities: EnumSet<Capability>,
 }
 
 impl Gateway {
@@ -126,6 +131,7 @@ impl Gateway {
         logical_device_rx: Receiver<FromLogicalDevice>,
         connector_rx: Receiver<UnixStream>,
         simulated_tx_maker: SimulatedTxMaker,
+        daemon_capabilities: EnumSet<Capability>,
     ) -> Self {
         Self {
             simulated_tx_maker,
@@ -133,6 +139,7 @@ impl Gateway {
             logical_device_rx,
             connector_rx,
             watcher: Watcher::new(),
+            daemon_capabilities,
         }
     }
     /// Launch the routing thread of the app, which mostly handles message passing.
@@ -192,7 +199,7 @@ impl Gateway {
             .map_err(ClientLaunchError::SetWriteTimeout)?;
         let tx = self.simulated_tx_maker.generate_tx();
         let id = tx.id();
-        let handle = ClientListener::new(
+        let handle = ClientLink::new(
             Rx::new(stream.try_clone().map_err(ClientLaunchError::SocketClone)?),
             tx,
         )

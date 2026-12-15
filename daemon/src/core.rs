@@ -8,6 +8,7 @@ use std::{
 };
 
 use crossbeam_channel::Receiver;
+use enumset::EnumSet;
 
 use crate::{
     client_gateway::{Gateway, GatewayError},
@@ -115,6 +116,8 @@ pub fn launch_daemon() -> RuntimeError {
         logicaldevice_to_gateway_rx,
         connector_to_gateway_rx,
         simulated_tx_maker,
+        // TODO: IMPOTANT GIVE SOME ACTUAL CAPABILITIES.
+        EnumSet::empty(),
     )
     .launch();
     // Wait for a thread to exit. If it does, error out, the threads should run forever.
