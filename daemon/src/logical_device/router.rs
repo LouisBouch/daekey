@@ -182,6 +182,7 @@ pub struct LogicalDevice {
     uinput: UInput,
 }
 impl LogicalDevice {
+    // TODO: Get Rx from compositor to get output updates.
     pub fn new(gateway_tx: Sender<FromLogicalDevice>) -> Self {
         todo!()
     }

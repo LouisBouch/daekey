@@ -1,18 +1,13 @@
 //! Handles the link to the app's API.
 
 use std::collections::HashMap;
-use std::ops::Sub;
 use std::sync::{Arc, Mutex};
 use std::{error::Error, fmt::Display};
 
-use common_lib::daemon_capability::Capability;
 use common_lib::ipc::channel::tx::{SendError, SerializeError};
-use common_lib::ipc::message::{
-    MousePos, NeedsCapabilities, NextQueryId, Query, QueryError, QueryId, QueryReply,
-};
+use common_lib::ipc::message::{MousePos, NextQueryId, Query, QueryError, QueryId, QueryReply};
 use common_lib::ipc::{channel::tx::Tx, message::FromClient};
 use crossbeam_channel::{Receiver, Sender};
-use enumset::EnumSet;
 
 /// Error when trying to receive a query answer.
 #[derive(Debug)]
@@ -34,8 +29,6 @@ impl Error for QueryReplyError {}
 /// Error when executing a request to the daemon.
 #[derive(Debug)]
 pub enum RequestError {
-    /// Daemon does not have the capabilities to answer the request.
-    MissingCapabilities(EnumSet<Capability>),
     /// Failed to fulfill the querry.
     QueryError(QueryError),
     /// Received the wrong type of query reply.
@@ -55,10 +48,6 @@ impl Display for RequestError {
             }
             RequestError::Send(_) => write!(f, "failed to send request to the daemon"),
             RequestError::QueryError(_) => write!(f, "daemon failed to execute the query"),
-            RequestError::MissingCapabilities(enum_set) => write!(
-                f,
-                "missing the following capabilities to execute request: {enum_set:?}"
-            ),
             RequestError::QueryReply(_) => write!(f, "failed to obtain the answer for the query"),
             RequestError::QueryReplyType(query_reply) => {
                 write!(f, "wrong type of reply received: {query_reply:?}")
@@ -72,7 +61,6 @@ impl Error for RequestError {
             RequestError::Serialize(serialize_error) => Some(serialize_error),
             RequestError::Send(send_error) => Some(send_error),
             RequestError::QueryError(query_error) => Some(query_error),
-            RequestError::MissingCapabilities(_) => None,
             RequestError::QueryReply(query_reply_error) => Some(query_reply_error),
             RequestError::QueryReplyType(_) => None,
         }
@@ -80,28 +68,23 @@ impl Error for RequestError {
 }
 
 /// Used as an API for the app's functionalities.
-// TODO: Store capabilities from the daemon as a HashSet. When a client calls a function that is not
-// supported by the capabilities, return an error.
 pub struct DaemonHandle {
     /// Outgoing connection to the daemon.
     connection: Tx<FromClient>,
-    /// The daemon's capabilities.
-    capabilities: EnumSet<Capability>,
     /// Next id value for daemon query.
     next_query_id: NextQueryId,
     /// One shot channel for pending queries made to the daemon.
     pending_queries: Arc<Mutex<HashMap<QueryId, Sender<Result<QueryReply, QueryError>>>>>,
 }
 impl DaemonHandle {
+    // TODO: Find way to expose if function has necessary capabilities to be executed.
     pub(crate) fn new(
         connection: Tx<FromClient>,
-        capabilities: EnumSet<Capability>,
         next_query_id: NextQueryId,
         pending_queries: Arc<Mutex<HashMap<QueryId, Sender<Result<QueryReply, QueryError>>>>>,
     ) -> Self {
         DaemonHandle {
             connection,
-            capabilities,
             next_query_id,
             pending_queries,
         }
@@ -138,12 +121,6 @@ impl DaemonHandle {
     }
     /// Send request to daemon.
     fn inner_request(&mut self, request: FromClient) -> Result<(), RequestError> {
-        let required = request.required_capabilities();
-        if !self.capabilities.is_superset(required) {
-            return Err(RequestError::MissingCapabilities(
-                self.capabilities.sub(required),
-            ));
-        }
         self.connection
             .send(&request)
             .map_err(RequestError::Send)?

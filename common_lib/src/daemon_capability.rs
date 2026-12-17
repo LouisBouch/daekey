@@ -3,7 +3,9 @@
 use enumset::EnumSetType;
 use serde::{Deserialize, Serialize};
 
-/// A capability the daemon can implement.
+/// Additional capabilities the daemon can implement.
+///
+/// If not listed here, then the daemon can execute it by default.
 #[derive(EnumSetType, Serialize, Deserialize, Debug)]
 pub enum Capability {
     /// Sending absolute mouse position to the compositor.

@@ -1,7 +1,6 @@
 //! The hub of communication. Routes messages from uinpu/input to the necessary connected process.
 //! Also handles the creation of the client connections in order to keep the routing list up to date.
 
-use common_lib::daemon_capability::Capability;
 use common_lib::format_error::{ErrorContext, print_err};
 use common_lib::ipc::channel::rx::ReceiveError;
 use common_lib::ipc::{
@@ -9,7 +8,6 @@ use common_lib::ipc::{
     message,
 };
 use crossbeam_channel::Receiver;
-use enumset::EnumSet;
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::Display;
@@ -17,7 +15,7 @@ use std::os::unix::net::UnixStream;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::ipc::client_link::ClientLink;
+use crate::ipc::client_endpoint::ClientLink;
 use crate::logical_device::router::{SimulatedId, SimulatedTxMaker};
 use crate::watcher::{ThreadExit, ThreadStatus, Watcher};
 
@@ -110,6 +108,8 @@ pub enum FromLogicalDevice {}
 /// Holds necesary maps to properly pass messages along.
 pub struct Gateway {
     /// Stores the [`Tx`] for each active client.
+    // TODO: Move the Tx in the individual client_link and have the gateway jsut route hte message
+    // to the client_link isntead.
     client_map: HashMap<SimulatedId, Tx<message::FromDaemon>>,
     /// Watches threads and reports their death.
     watcher: Watcher<SimulatedId, Result<(), ClientListenerError>>,
@@ -121,9 +121,6 @@ pub struct Gateway {
 
     /// Receives new connections from [`crate::ipc::connector::listen_socket_server`].
     connector_rx: Receiver<UnixStream>,
-
-    /// Capabilities of the daemon.
-    daemon_capabilities: EnumSet<Capability>,
 }
 
 impl Gateway {
@@ -131,7 +128,6 @@ impl Gateway {
         logical_device_rx: Receiver<FromLogicalDevice>,
         connector_rx: Receiver<UnixStream>,
         simulated_tx_maker: SimulatedTxMaker,
-        daemon_capabilities: EnumSet<Capability>,
     ) -> Self {
         Self {
             simulated_tx_maker,
@@ -139,7 +135,6 @@ impl Gateway {
             logical_device_rx,
             connector_rx,
             watcher: Watcher::new(),
-            daemon_capabilities,
         }
     }
     /// Launch the routing thread of the app, which mostly handles message passing.

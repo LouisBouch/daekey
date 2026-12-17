@@ -16,31 +16,32 @@ use wayland_client::{Connection, QueueHandle, globals::registry_queue_init, prot
 // Capability-wise,store it in the interface.
 
 /// Interfaces with the compositor.
-pub struct Interface {
-}
+pub struct Interface {}
 
-impl Interface{
-fn init() {
-    let conn = Connection::connect_to_env().unwrap();
+impl Interface {
+    // TODO: Return the Interface+some struct that allows the creation of update channels. That is,
+    // you can call updater.subscribe_output() to get a channel that will receive output updates.
+    fn init() {
+        let conn = Connection::connect_to_env().unwrap();
 
-    let (globals, mut event_queue) = registry_queue_init(&conn).unwrap();
-    let qh = event_queue.handle();
+        let (globals, mut event_queue) = registry_queue_init(&conn).unwrap();
+        let qh = event_queue.handle();
 
-    let mut list_seats = ListSeats {
-        registry_state: RegistryState::new(&globals),
-        seat_state: SeatState::new(&globals, &qh),
-    };
+        let mut list_seats = ListSeats {
+            registry_state: RegistryState::new(&globals),
+            seat_state: SeatState::new(&globals, &qh),
+        };
 
-    event_queue.blocking_dispatch(&mut list_seats).unwrap();
+        event_queue.blocking_dispatch(&mut list_seats).unwrap();
 
-    println!("Available seats:");
+        println!("Available seats:");
 
-    for seat in list_seats.seat_state.seats() {
-        if let Some(info) = list_seats.seat_state.info(&seat) {
-            println!("{info}");
+        for seat in list_seats.seat_state.seats() {
+            if let Some(info) = list_seats.seat_state.info(&seat) {
+                println!("{info}");
+            }
         }
     }
-}
 }
 
 struct ListSeats {
@@ -98,7 +99,6 @@ smithay_client_toolkit::delegate_dispatch2!(ListSeats);
 mod tests {
     use super::*;
     #[test]
-    fn main_test() {
-    }
+    fn main_test() {}
 }
 // cargo test compositor_interface -- --show-output

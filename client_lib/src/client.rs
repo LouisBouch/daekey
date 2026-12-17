@@ -41,12 +41,6 @@ pub enum InstantiationError {
     BindingSend(SendError),
     /// Failed to serialize binings.
     BindingSerialization(SerializeError),
-    /// Failed to receive capabilities.
-    CapabilitiesReceive(ReceiveError),
-    /// Failed to deserialize capabilities.
-    CapabilitiesDeserialization(DeserializeError),
-    /// Did not receive capabilities from the daemon.
-    NoCapabilities,
 }
 impl Display for InstantiationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -69,16 +63,6 @@ impl Display for InstantiationError {
                     "failed to serialize the bindings before sending them over the socket"
                 )
             }
-            InstantiationError::NoCapabilities => {
-                write!(f, "the daemon did not advertise its capabilities")
-            }
-            InstantiationError::CapabilitiesReceive(_) => {
-                write!(f, "failed to receive capabilities from the daemon")
-            }
-
-            InstantiationError::CapabilitiesDeserialization(_) => {
-                write!(f, "failed to deserialize the capabilities")
-            }
         }
     }
 }
@@ -92,11 +76,6 @@ impl Error for InstantiationError {
             InstantiationError::SocketCloning(error) => Some(error),
             InstantiationError::BindingSend(send_error) => Some(send_error),
             InstantiationError::BindingSerialization(ser_error) => Some(ser_error),
-            InstantiationError::NoCapabilities => None,
-            InstantiationError::CapabilitiesReceive(receive_error) => Some(receive_error),
-            InstantiationError::CapabilitiesDeserialization(serialize_error) => {
-                Some(serialize_error)
-            }
         }
     }
 }
@@ -183,30 +162,18 @@ impl Client {
     /// * `bindings` - Prepared bindings with associated actions.
     pub fn connect(bindings: PreparedBindings) -> Result<Self, InstantiationError> {
         let daemon_socket = socket_from_daemon().map_err(InstantiationError::DaemonConnection)?;
-        let mut daemon_rx = Rx::new(
+        let daemon_rx = Rx::new(
             daemon_socket
                 .try_clone()
                 .map_err(InstantiationError::SocketCloning)?,
         );
-        // TODO: Add timeout?
-        let FromDaemon::Capabilities(capabilities) = daemon_rx
-            .recv()
-            .map_err(InstantiationError::CapabilitiesReceive)?
-            .map_err(InstantiationError::CapabilitiesDeserialization)?
-        else {
-            return Err(InstantiationError::NoCapabilities);
-        };
 
-        // TODO: Request daemon capabilities now and make the DaemonHandle right away. Use the
-        // handle to request new bindings and make DaemonHandle cloneable. In other words, clone
-        // handle with capabilities instead of making handle with cloned daemon_tx.
         let next_query_id = NextQueryId::new();
         let pending_queries = Arc::new(Mutex::new(HashMap::new()));
         let mut daemon_tx = Tx::new(daemon_socket);
         let ctx_maker = || {
             DaemonHandle::new(
                 daemon_tx.clone(),
-                capabilities.clone(),
                 next_query_id.clone(),
                 pending_queries.clone(),
             )
@@ -256,7 +223,6 @@ impl Client {
                             None => eprintln!("no channel to send the query reply to"),
                         }
                     }
-                    FromDaemon::Capabilities(_) => (),
                 },
                 Err(e) => {
                     let ctx = "failed to serialize message from daemon, skipping";

@@ -8,6 +8,7 @@ pub mod compositor_interface;
 mod core;
 mod device_interface;
 mod fd_transfer;
+pub mod aggregator;
 pub mod ipc;
 pub mod logical_device;
 pub mod watcher;

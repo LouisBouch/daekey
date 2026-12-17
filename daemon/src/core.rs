@@ -116,8 +116,6 @@ pub fn launch_daemon() -> RuntimeError {
         logicaldevice_to_gateway_rx,
         connector_to_gateway_rx,
         simulated_tx_maker,
-        // TODO: IMPOTANT GIVE SOME ACTUAL CAPABILITIES.
-        EnumSet::empty(),
     )
     .launch();
     // Wait for a thread to exit. If it does, error out, the threads should run forever.
@@ -126,6 +124,15 @@ pub fn launch_daemon() -> RuntimeError {
     watcher.watch_thread_into(Thread::LogicalDevice, logical_device_handle);
     watcher.watch_thread_into(Thread::Input, input_handle);
     watcher.watch_thread_into(Thread::ClientGateway, gateway_handle);
+
+    // TODO: Add some capability aggregator. Have the aggregator create some "senders<T: Into<Capabiltiy>>".
+    // Give them to  the logical device and compositor interface so that when their capabilities
+    // update, they can notifiy the aggregator. You can then ask the aggregator for the capabilities.
+    // Define LogicalDeviceCapability and same for compositor in the respective subsystem, but implement the conversion to
+    // Capabiltiy in the core.
+    //
+    // The aggregator then has copiable handles, a bit like how the compositor interface acts as the
+    // handle to the compositor client, and those handles are given to the client endpoint.
 
     // Wait until a fatal error from a thread occur that is not caused by the death of another core
     // thread.

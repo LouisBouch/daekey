@@ -105,13 +105,17 @@ impl NextQueryId {
 pub struct QueryId(u64);
 /// Position of the mouse on the screen.
 #[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct MousePos { pub x: i32, pub y: i32
+pub struct MousePos {
+    pub x: i32,
+    pub y: i32,
 }
 /// Reply from client query.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum QueryReply {
     /// Mouse position with relative to 0,0.
     MousePos(MousePos),
+    /// Available capabilities for the daemon.
+    Capabilities(EnumSet<Capability>),
 }
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum QueryError {
@@ -138,8 +142,6 @@ impl Error for QueryError {}
 /// A message from the daemon.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum FromDaemon {
-    /// The Capabilities of the daemon.
-    Capabilities(EnumSet<Capability>),
     /// Execute a specific action.
     Execute(ActionId),
     /// The reply to a query.

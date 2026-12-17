@@ -1,5 +1,5 @@
 //! Defines how the daemon handles its sockets.
 
 pub mod connector;
-pub mod client_link;
+pub mod client_endpoint;
 
