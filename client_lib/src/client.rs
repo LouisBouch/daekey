@@ -172,8 +172,6 @@ pub struct Client {
     daemon_tx: Tx<FromClient>,
     /// The list of [`Action`] the client can execute.
     actions: Vec<Action>,
-    /// Next id value for daemon query.
-    next_query_id: NextQueryId,
     /// Pending queries made to the daemon.
     pending_queries: Arc<Mutex<HashMap<QueryId, Sender<Result<QueryReply, QueryError>>>>>,
 }
@@ -190,6 +188,7 @@ impl Client {
                 .try_clone()
                 .map_err(InstantiationError::SocketCloning)?,
         );
+        // TODO: Add timeout?
         let FromDaemon::Capabilities(capabilities) = daemon_rx
             .recv()
             .map_err(InstantiationError::CapabilitiesReceive)?
@@ -227,7 +226,6 @@ impl Client {
             daemon_rx,
             daemon_tx,
             actions,
-            next_query_id,
             pending_queries,
         })
     }
@@ -241,7 +239,23 @@ impl Client {
                         Err(ExecuteActionError::Send(e)) => return Err(RunError::SocketSend(e)),
                         Err(e) => print_err(&e.with_context(|| "failed to execute action".into())),
                     },
-                    FromDaemon::QueryReply { id, reply } => todo!(),
+                    FromDaemon::QueryReply { id, reply } => {
+                        match self
+                            .pending_queries
+                            .lock()
+                            .expect("should lock")
+                            .remove(&id)
+                        {
+                            Some(sender) => {
+                                if sender.send(reply).is_err() {
+                                    eprintln!(
+                                        "could not send query reply to thread, channel is closed"
+                                    );
+                                }
+                            }
+                            None => eprintln!("no channel to send the query reply to"),
+                        }
+                    }
                     FromDaemon::Capabilities(_) => (),
                 },
                 Err(e) => {
