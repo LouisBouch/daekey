@@ -14,12 +14,7 @@ struct DropGuard {
     /// Channel to transmit to the logical device.
     device_tx: SimulatedTx,
 }
-impl DropGuard {
-    fn new(device_tx: SimulatedTx) -> Self {
-        Self { device_tx }
-    }
-}
-impl Drop for DropGuard {
+impl Drop for ClientEndPoint {
     /// Make sure the logical device knows the device closed so that it can
     /// drop values it stored about it.
     fn drop(&mut self) {
@@ -30,14 +25,14 @@ impl Drop for DropGuard {
 /// Info and logic about the connection with a process.
 // TODO: own a TX to the client as well and accept messages from the gateway to route to the client.
 // Also, hold an interface to the compositor and use it to make requests and get capabilities.
-pub struct ClientLink {
+pub struct ClientEndPoint {
     /// Receives messages from the client through a [`Rx`].
     connection_rx: Rx<FromClient>,
     /// Channel to transmit to the logical device.
     device_tx: SimulatedTx,
 }
 
-impl ClientLink {
+impl ClientEndPoint {
     pub fn new(connection_rx: Rx<FromClient>, device_tx: SimulatedTx) -> Self {
         Self {
             connection_rx,
@@ -47,7 +42,6 @@ impl ClientLink {
     /// Launch the connection, which will start listening to the socket.
     pub fn launch(mut self) -> JoinHandle<Result<(), ClientListenerError>> {
         std::thread::spawn(move || -> Result<(), ClientListenerError> {
-            let _guard = DropGuard::new(self.device_tx.clone());
             loop {
                 match self
                     .connection_rx

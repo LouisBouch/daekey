@@ -3,14 +3,14 @@
 use std::{collections::HashSet, error::Error, fmt::Display, path::PathBuf, thread::JoinHandle};
 
 use crate::{
-    device_interface::input::device_listen::{DeviceError, DeviceListen},
+    device_interface::input::device_listener::{DeviceError, DeviceListener},
     logical_device::router::PhysicalTxMaker,
     watcher::{ThreadExit, ThreadStatus, Watcher},
 };
 use common_lib::format_error::{ErrorContext, print_err};
 
 use evdev::{BusType, Device, EventType};
-mod device_listen;
+mod device_listener;
 
 /// Fatal error during execution of the input thread.
 #[derive(Debug)]
@@ -84,7 +84,7 @@ impl Input {
                 continue;
             }
             let handle =
-                DeviceListen::new(dev, path.clone(), self.physical_tx_maker.generate_tx()).listen();
+                DeviceListener::new(dev, path.clone(), self.physical_tx_maker.generate_tx()).listen();
             self.watcher.watch_thread(path, handle);
         }
     }

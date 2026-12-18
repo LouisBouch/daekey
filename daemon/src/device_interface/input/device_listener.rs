@@ -17,21 +17,11 @@ use common_lib::{
 
 const MAX_SUCCESSIVE_ERRORS: u32 = 20;
 
-/// Notifies router when dropped.
-struct DropGuard {
-    /// Channel to transmit to the logical device.
-    device_tx: PhysicalTx,
-}
-impl DropGuard {
-    fn new(device_tx: PhysicalTx) -> Self {
-        Self { device_tx }
-    }
-}
-impl Drop for DropGuard {
+impl Drop for DeviceListener {
     /// Make sure the logical device knows the device closed so that it can
     /// drop values it stored about it.
     fn drop(&mut self) {
-        let _ = self.device_tx.send(FromPhysicalDevice::Close);
+        let _ = self.tx.send(FromPhysicalDevice::Close);
     }
 }
 
@@ -74,7 +64,7 @@ impl Error for DeviceError {
 }
 
 /// A struct containing everything requiring to listen to a physical device.
-pub struct DeviceListen {
+pub struct DeviceListener {
     /// The [`Device`] to listen to.
     dev: Device,
     /// The path to the [`Device`].
@@ -86,7 +76,7 @@ pub struct DeviceListen {
     /// Number of successive errors while fetching devic events.
     successive_err: u32,
 }
-impl DeviceListen {
+impl DeviceListener {
     pub fn new(dev: Device, path: PathBuf, tx: PhysicalTx) -> Self {
         Self {
             dev,
@@ -99,7 +89,6 @@ impl DeviceListen {
     /// Start listening to the [`Device`].
     pub fn listen(mut self) -> JoinHandle<Result<(), DeviceError>> {
         std::thread::spawn(move || {
-            let _guard = DropGuard::new(self.tx.clone());
             let retry_delay = std::time::Duration::from_millis(100);
             loop {
                 let events = self.dev.fetch_events().map(|v| v.collect::<Vec<_>>());

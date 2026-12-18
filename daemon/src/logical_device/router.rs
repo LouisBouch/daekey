@@ -1,14 +1,13 @@
 use std::{
     collections::{HashMap, HashSet},
     error::Error,
-    fmt::Display,
+    fmt::{Debug, Display},
     hash::Hash,
     thread::JoinHandle,
 };
 
 use common_lib::{
-    bindings::{ActionId, BindingPolicy, Bindings},
-    input::KeyCode,
+    bindings::{ActionId, BindingPolicy, Bindings}, id_channel::{IdGenerator, TxWrap, TxMaker, WrappedMessage}, input::KeyCode
 };
 use crossbeam_channel::{Receiver, SendError, Sender};
 
@@ -39,98 +38,54 @@ pub enum FromSimulatedDevice {
     Close,
 }
 
-pub trait Id: Copy + Default + Eq + PartialEq + Hash {
-    /// Generates the Id that comes after the current one.
-    fn next(&mut self) -> Self;
-}
-
-/// Wrapper around a message to include sender id.
-pub struct WrappedMessage<I: Id, M> {
-    /// Id of the device sending the message.
-    id: I,
-    /// Message to send.
-    message: M,
-}
-// TODO: Remove clone if each device only needs one sender.
-#[derive(Clone)]
-pub struct Tx<I: Id, M> {
-    /// Id of the device that uses the sender.
-    id: I,
-    /// Sender channel.
-    sender: Sender<WrappedMessage<I, M>>,
-}
-impl<I: Id, M> Tx<I, M> {
-    fn new(id: I, sender: Sender<WrappedMessage<I, M>>) -> Self {
-        Self { id, sender }
-    }
-    pub fn send(&self, message: M) -> Result<(), SendError<WrappedMessage<I, M>>> {
-        self.sender.send(WrappedMessage {
-            id: self.id,
-            message,
-        })
-    }
-    /// Obtain the id of the sender.
-    pub fn id(&self) -> I {
-        self.id
-    }
-}
-/// Creates senders with increasing ids.
-pub struct TxMaker<I: Id, M> {
-    /// Id of the next device that will use the sender.
-    next_id: I,
-    /// Sender channel.
-    sender: Sender<WrappedMessage<I, M>>,
-}
-impl<I: Id, M> TxMaker<I, M> {
-    fn new(sender: Sender<WrappedMessage<I, M>>) -> Self {
-        Self {
-            sender,
-            next_id: Default::default(),
-        }
-    }
-    /// Generate a new sender and increment the id for the next sender.
-    pub fn generate_tx(&mut self) -> Tx<I, M> {
-        let tx = Tx {
-            id: self.next_id,
-            sender: self.sender.clone(),
-        };
-        self.next_id = self.next_id.next();
-        tx
-    }
-}
-
 /// A simulated device's id. Comes from client requests.
 /// A device of this type will WILL NOT trigger bindings.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct SimulatedId(u64);
-impl Id for SimulatedId {
-    fn next(&mut self) -> SimulatedId {
-        SimulatedId(self.0 + 1)
+#[derive(Default)]
+pub struct SimulatedIdGen {
+    next_id: SimulatedId,
+}
+impl IdGenerator for SimulatedIdGen {
+    type Id = SimulatedId;
+
+    fn next_id(&mut self) -> Self::Id {
+        let next_id = self.next_id;
+        self.next_id = SimulatedId(next_id.0 + 1);
+        next_id
     }
 }
 /// Wraps a message for the logical device with the incoming simulated device's [`SimulatedId`].
 pub type WrappedSimulatedMessage = WrappedMessage<SimulatedId, FromSimulatedDevice>;
 /// Sender that ensures messages are wrapped with the simulated device's [`SimulatedId`].
-pub type SimulatedTx = Tx<SimulatedId, FromSimulatedDevice>;
+pub type SimulatedTx = TxWrap<SimulatedId, FromSimulatedDevice>;
 /// Creates simulated senders to the logical device with increasing ids.
-pub type SimulatedTxMaker = TxMaker<SimulatedId, FromSimulatedDevice>;
+pub type SimulatedTxMaker = TxMaker<SimulatedIdGen, FromSimulatedDevice>;
 
 /// A physical device's id. Comes from an actual physical device.
 /// A device of this type will WILL trigger bindings.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct PhysicalId(u64);
-impl Id for PhysicalId {
-    fn next(&mut self) -> PhysicalId {
-        PhysicalId(self.0 + 1)
+#[derive(Default)]
+pub struct PhysicalIdGen {
+    next_id: PhysicalId,
+}
+impl IdGenerator for PhysicalIdGen {
+    type Id = PhysicalId;
+
+    fn next_id(&mut self) -> Self::Id {
+        let next_id = self.next_id;
+        self.next_id = PhysicalId(next_id.0 + 1);
+        next_id
     }
 }
 
 /// Wraps a message for the logical device with the incoming physical device's [`PhysicalId`].
 pub type WrappedPhysicalMessage = WrappedMessage<PhysicalId, FromPhysicalDevice>;
 /// Sender that ensures messages are wrapped with the physical device's [`PhysicalId`].
-pub type PhysicalTx = Tx<PhysicalId, FromPhysicalDevice>;
+pub type PhysicalTx = TxWrap<PhysicalId, FromPhysicalDevice>;
 /// Creates physical senders to the logical device with increasing ids.
-pub type PhysicalTxMaker = TxMaker<PhysicalId, FromPhysicalDevice>;
+pub type PhysicalTxMaker = TxMaker<PhysicalIdGen, FromPhysicalDevice>;
 
 /// What to execute when a key is released.
 struct OnRelease {
@@ -199,5 +154,18 @@ impl LogicalDevice {
     /// Handle message coming from simulated device.
     fn handle_simulated_device_message(&mut self, message: WrappedSimulatedMessage) {
         todo!()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn assert_send<T: Send + 'static>() {}
+    #[test]
+    // Ensure Send bounds are properly added.
+    fn types_are_send() {
+        assert_send::<PhysicalTx>();
+        assert_send::<SimulatedTx>();
+        assert_send::<PhysicalTxMaker>();
+        assert_send::<SimulatedTxMaker>();
     }
 }

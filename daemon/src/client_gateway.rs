@@ -15,7 +15,7 @@ use std::os::unix::net::UnixStream;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::ipc::client_endpoint::ClientLink;
+use crate::ipc::client_endpoint::ClientEndPoint;
 use crate::logical_device::router::{SimulatedId, SimulatedTxMaker};
 use crate::watcher::{ThreadExit, ThreadStatus, Watcher};
 
@@ -194,7 +194,7 @@ impl Gateway {
             .map_err(ClientLaunchError::SetWriteTimeout)?;
         let tx = self.simulated_tx_maker.generate_tx();
         let id = tx.id();
-        let handle = ClientLink::new(
+        let handle = ClientEndPoint::new(
             Rx::new(stream.try_clone().map_err(ClientLaunchError::SocketClone)?),
             tx,
         )
