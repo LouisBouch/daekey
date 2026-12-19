@@ -9,6 +9,8 @@ pub trait IdGenerator {
     type Id: Copy + Eq + PartialEq + Debug;
     fn next_id(&mut self) -> Self::Id;
 }
+// TODO: Add a macro_rule to automatically generate an Id and IdGenerator for a type that only holds
+// a u64.
 
 /// Wrapper around a message to include sender id.
 pub struct WrappedMessage<I, M> {
@@ -43,25 +45,24 @@ impl<I: Copy, M> TxWrap<I, M> {
 pub struct TxMaker<G: IdGenerator, M> {
     /// Generator of ids for the devices.
     id_gen: G,
-    /// Sender channel.
+    /// Sender channel to copy when creating [`TxWrap`].
     sender: Sender<WrappedMessage<G::Id, M>>,
 }
 impl<G: IdGenerator + Default, M> TxMaker<G, M> {
-    fn new(sender: Sender<WrappedMessage<G::Id, M>>) -> Self {
-        Self {
-            sender,
-            id_gen: Default::default(),
-        }
+    /// Create new [`TxMaker`] and return alongside it the [`Receiver`] that will receiver messages
+    /// from the created [`TxWrap`].
+    pub fn new() -> (Self, Receiver<WrappedMessage<G::Id, M>>) {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        (
+            Self {
+                sender: tx,
+                id_gen: Default::default(),
+            },
+            rx,
+        )
     }
     /// Generate a new sender and increment the id for the next sender.
     pub fn generate_tx(&mut self) -> TxWrap<G::Id, M> {
         TxWrap::new(self.id_gen.next_id(), self.sender.clone())
     }
-}
-/// Createa a receiver with a maker that creates senders. The sender wraps every message in a unique
-/// id that only itself possesses.
-pub fn make_id_channel<G: IdGenerator + Default, M>()
--> (TxMaker<G, M>, Receiver<WrappedMessage<G::Id, M>>) {
-    let (tx, rx) = crossbeam_channel::unbounded();
-    (TxMaker::new(tx), rx)
 }

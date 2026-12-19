@@ -7,9 +7,11 @@ use std::{
 };
 
 use common_lib::{
-    bindings::{ActionId, BindingPolicy, Bindings}, id_channel::{IdGenerator, TxWrap, TxMaker, WrappedMessage}, input::KeyCode
+    bindings::{ActionId, BindingPolicy, Bindings},
+    id_channel::{IdGenerator, TxMaker, TxWrap, WrappedMessage},
+    input::KeyCode,
 };
-use crossbeam_channel::{Receiver, SendError, Sender};
+use crossbeam_channel::{Receiver, Sender};
 
 use crate::{client_gateway::FromLogicalDevice, device_interface::uinput::UInput};
 
@@ -40,11 +42,17 @@ pub enum FromSimulatedDevice {
 
 /// A simulated device's id. Comes from client requests.
 /// A device of this type will WILL NOT trigger bindings.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SimulatedId(u64);
-#[derive(Default)]
 pub struct SimulatedIdGen {
     next_id: SimulatedId,
+}
+impl Default for SimulatedIdGen {
+    fn default() -> Self {
+        Self {
+            next_id: SimulatedId(0),
+        }
+    }
 }
 impl IdGenerator for SimulatedIdGen {
     type Id = SimulatedId;
@@ -64,11 +72,17 @@ pub type SimulatedTxMaker = TxMaker<SimulatedIdGen, FromSimulatedDevice>;
 
 /// A physical device's id. Comes from an actual physical device.
 /// A device of this type will WILL trigger bindings.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PhysicalId(u64);
-#[derive(Default)]
 pub struct PhysicalIdGen {
     next_id: PhysicalId,
+}
+impl Default for PhysicalIdGen {
+    fn default() -> Self {
+        Self {
+            next_id: PhysicalId(0),
+        }
+    }
 }
 impl IdGenerator for PhysicalIdGen {
     type Id = PhysicalId;
