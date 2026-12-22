@@ -9,7 +9,6 @@ use common_lib::id_channel::{self, IdGenerator, TxMaker, TxWrap, WrappedMessage}
 use crossbeam_channel::{Receiver, Sender};
 use enumset::{EnumSet, EnumSetType};
 
-//TODO: NEXT Implement the aggregator.
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SourceId(u64);
@@ -32,6 +31,7 @@ impl IdGenerator for SourceIdGen {
         next_id
     }
 }
+
 /// Error when sending update to [`Aggregator`].
 #[derive(Debug)]
 pub struct SendUpdateError;
@@ -144,7 +144,7 @@ impl<T: EnumSetType + 'static> Aggregator<T> {
     }
     /// Start listening for updates from [`Publisher`]s.
     pub fn listen(mut self) -> JoinHandle<()> {
-        std::thread::spawn(move || {
+        std::thread::spawn(move || -> () {
             loop {
                 crossbeam_channel::select_biased! {
                     recv(self.update_rx) -> c_mes => {

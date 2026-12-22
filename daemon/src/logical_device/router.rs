@@ -12,10 +12,18 @@ use common_lib::{
     input::KeyCode,
 };
 use crossbeam_channel::{Receiver, Sender};
+use enumset::EnumSetType;
 
 use crate::{client_gateway::FromLogicalDevice, device_interface::uinput::UInput};
 
 use common_lib::ipc::message::Request;
+
+/// List of extra capabilities the logical device offers.
+#[derive(EnumSetType)]
+pub enum LogicalDeviceCapability {
+    /// The sending of absolute mouse motions.
+    AbsoluteMouseMotion,
+}
 
 /// A message to the logical device from a physical one.
 #[derive(Clone, Debug)]

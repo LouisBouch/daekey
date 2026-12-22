@@ -1,23 +1,15 @@
 //! Logic for starting the daemon.
 
-use std::{
-    any::Any,
-    error::Error,
-    fmt::Display,
-    thread::{self, JoinHandle},
-};
-
-use crossbeam_channel::Receiver;
-use enumset::EnumSet;
+use std::{error::Error, fmt::Display};
 
 use crate::{
+    aggregator::{Aggregator, AggregatorHandle},
     client_gateway::{Gateway, GatewayError},
-    device_interface::{
-        input::{Input, InputError},
-        uinput::UInput,
-    },
+    device_interface::input::{Input, InputError},
     ipc::connector::{self, ConnectorError, SocketServerError},
-    logical_device::router::{LogicalDevice, LogicalDeviceError, LogicalDeviceHandle},
+    logical_device::router::{
+        LogicalDevice, LogicalDeviceCapability, LogicalDeviceError, LogicalDeviceHandle,
+    },
     watcher::{ThreadExit, ThreadStatus, Watcher},
 };
 
@@ -30,8 +22,10 @@ pub enum Thread {
     Input,
     /// The [`LogicalDevice`] thread.
     LogicalDevice,
-    /// The socket server thread..
+    /// The socket server thread.
     SocketServer,
+    /// The capability aggregator thread.
+    Aggregator,
 }
 impl Display for Thread {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -47,6 +41,9 @@ impl Display for Thread {
             }
             Thread::SocketServer => {
                 write!(f, "socket server")
+            }
+            Thread::Aggregator => {
+                write!(f, "capability aggregator")
             }
         }
     }
@@ -101,6 +98,12 @@ pub fn launch_daemon() -> RuntimeError {
     let socket_server_handle =
         connector::listen_socket_server(socket_server, connector_to_gateway_tx);
 
+    /// Start [`Aggregator`] that listens to capabilities.
+    let mut aggregator = Aggregator::new();
+    let logical_add: AggregatorHandle<LogicalDeviceCapability> = aggregator.make_handle();
+    let aggregator_handle = aggregator.listen();
+
+
     // Start UInput interface.
     let LogicalDeviceHandle {
         handle: logical_device_handle,
@@ -124,6 +127,7 @@ pub fn launch_daemon() -> RuntimeError {
     watcher.watch_thread_into(Thread::LogicalDevice, logical_device_handle);
     watcher.watch_thread_into(Thread::Input, input_handle);
     watcher.watch_thread_into(Thread::ClientGateway, gateway_handle);
+    watcher.watch_thread_into(Thread::Aggregator, aggregator_handle);
 
     // TODO: Add some capability aggregator. Have the aggregator create some "senders<T: Into<Capabiltiy>>".
     // Give them to  the logical device and compositor interface so that when their capabilities
@@ -182,7 +186,7 @@ impl From<LogicalDeviceError> for ExitError {
 }
 impl From<InputError> for ExitError {
     fn from(value: InputError) -> Self {
-        match value{
+        match value {
             InputError::ClosedLogicalDevice => ExitError::PeerCoreThreadDied,
         }
     }
@@ -193,6 +197,11 @@ impl From<GatewayError> for ExitError {
             GatewayError::ClosedLogicalDevice => ExitError::PeerCoreThreadDied,
             GatewayError::ClosedConnector => ExitError::PeerCoreThreadDied,
         }
+    }
+}
+impl From<()> for ExitError {
+    fn from(_: ()) -> Self {
+        ExitError::PeerCoreThreadDied
     }
 }
 
