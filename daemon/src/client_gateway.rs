@@ -16,7 +16,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::ipc::client_endpoint::ClientEndPoint;
-use crate::logical_device::router::{SimulatedId, SimulatedTxMaker};
+use crate::logical_device::{SimulatedId, SimulatedTxMaker};
 use crate::watcher::{ThreadExit, ThreadStatus, Watcher};
 
 const WRITE_TIMEOUT: Duration = Duration::from_millis(50);

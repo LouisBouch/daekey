@@ -62,10 +62,13 @@ impl Display for RequestError {
 }
 impl Error for RequestError {}
 /// Allows sending information back to the [`Aggregator`].
+///
+/// * `T` - Type the [`Aggregator`] knows about.
+/// * `U` - Type the user of the [`Publisher`] knows about.
 pub struct Publisher<T: EnumSetType, U> {
     /// Channel to send update to [`Aggregator`].
     tx: TxWrap<SourceId, EnumSet<T>>,
-    _t: PhantomData<(fn() -> T, fn() -> U)>,
+    _t: PhantomData<fn() -> U>,
 }
 impl<T: EnumSetType, U: Into<T> + EnumSetType> Publisher<T, U> {
     fn new(tx: TxWrap<SourceId, EnumSet<T>>) -> Self {

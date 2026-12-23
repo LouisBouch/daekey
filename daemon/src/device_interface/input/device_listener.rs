@@ -7,7 +7,7 @@ use std::{
 use evdev::{Device, EventSummary, InputEvent, SynchronizationCode};
 use nix::libc;
 
-use crate::logical_device::router::{FromPhysicalDevice, PhysicalTx};
+use crate::logical_device::{FromPhysicalDevice, PhysicalTx};
 
 use common_lib::{
     format_error::{ErrorContext, print_err},

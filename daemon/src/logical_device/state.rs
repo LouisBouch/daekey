@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use common_lib::input::KeyCode;
 
-use crate::logical_device::router::{PhysicalId, SimulatedId};
+use crate::logical_device::{PhysicalId, SimulatedId};
 
 /// The state of a logical device's key.
 #[derive(PartialEq, Eq, Clone, Copy, Default)]

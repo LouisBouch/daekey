@@ -2,10 +2,10 @@
 
 use std::thread::JoinHandle;
 
-use crate::logical_device::router::FromSimulatedDevice;
-use crate::{client_gateway::ClientListenerError, logical_device::router::SimulatedTx};
+use crate::logical_device::FromSimulatedDevice;
+use crate::{client_gateway::ClientListenerError, logical_device::SimulatedTx};
 
-use common_lib::format_error::{ContextualizedError, ErrorContext, print_err};
+use common_lib::format_error::{ErrorContext, print_err};
 use common_lib::ipc::channel::rx::Rx;
 use common_lib::ipc::message::FromClient;
 

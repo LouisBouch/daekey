@@ -4,7 +4,7 @@ use std::{collections::HashSet, error::Error, fmt::Display, path::PathBuf, threa
 
 use crate::{
     device_interface::input::device_listener::{DeviceError, DeviceListener},
-    logical_device::router::PhysicalTxMaker,
+    logical_device::PhysicalTxMaker,
     watcher::{ThreadExit, ThreadStatus, Watcher},
 };
 use common_lib::format_error::{ErrorContext, print_err};

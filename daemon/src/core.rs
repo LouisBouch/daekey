@@ -2,12 +2,14 @@
 
 use std::{error::Error, fmt::Display};
 
+use common_lib::daemon_capability::Capability;
+
 use crate::{
-    aggregator::{Aggregator, AggregatorHandle},
+    aggregator::{Aggregator, AggregatorHandle, Publisher},
     client_gateway::{Gateway, GatewayError},
     device_interface::input::{Input, InputError},
     ipc::connector::{self, ConnectorError, SocketServerError},
-    logical_device::router::{
+    logical_device::{
         LogicalDevice, LogicalDeviceCapability, LogicalDeviceError, LogicalDeviceHandle,
     },
     watcher::{ThreadExit, ThreadStatus, Watcher},
@@ -99,10 +101,9 @@ pub fn launch_daemon() -> RuntimeError {
         connector::listen_socket_server(socket_server, connector_to_gateway_tx);
 
     /// Start [`Aggregator`] that listens to capabilities.
-    let mut aggregator = Aggregator::new();
-    let logical_add: AggregatorHandle<LogicalDeviceCapability> = aggregator.make_handle();
+    let mut aggregator = Aggregator::<Capability>::new();
+    let logical_add = aggregator.make_publisher::<LogicalDeviceCapability>();
     let aggregator_handle = aggregator.listen();
-
 
     // Start UInput interface.
     let LogicalDeviceHandle {
@@ -171,6 +172,15 @@ enum ExitError {
     /// An error that was not caused by the death of another core thread occured while running the thread.
     Execution(Box<dyn Error + Send + 'static>),
 }
+// Implement From trait for capability conversion to [`Capability`].
+impl From<LogicalDeviceCapability> for Capability {
+    fn from(value: LogicalDeviceCapability) -> Self {
+        match value {
+            LogicalDeviceCapability::SendAbsoluteMotion => Capability::SendAbsoluteMotion,
+        }
+    }
+}
+// Implement From trait for error conversion to [`ExitError`].
 impl From<ConnectorError> for ExitError {
     fn from(value: ConnectorError) -> Self {
         match value {
